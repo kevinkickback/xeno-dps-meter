@@ -1,19 +1,19 @@
 # Xeno DPS Meter
 
-Xeno DPS Meter adds a small display beside the minimap with per-character DPS, critical hit percentage, highest hit, and total damage for the current or last fight. Monado Next is the currently supported recomp. Support for other recomps is a future goal.
+Xeno DPS Meter shows per-character DPS, critical hit percentage, highest hit, and total damage for the current or last fight. Monado Next is the currently supported recomp. Support for other recomps is a future goal.
 
 ![Party DPS with sample combat numbers](DPS%20All%20Stats%20Preview.png)
 
 ## Install
 
-Requires the compatible **Monado Next 0.1.7 Windows build**, a completed **Xenoblade Chronicles Definitive Edition Switch 2 Edition 2.0.0** setup, and the launcher’s existing local build files and toolchain. The installer checks the exact game build, runtime, and launcher hook configuration before installing. The public Monado Next 0.1.6 release falls outside this package’s compatibility range.
+Requires **Monado Next 0.1.7 on Windows** and a completed **Switch 2 Edition 2.0.0** game setup.
 
-1. Close the game and extract the entire ZIP to a writable folder.
-2. Double-click **Install Party DPS.cmd**. It uses the game folder and profile saved by Monado Next. If asked, select the game folder containing `xcde.exe` or the launcher folder containing `VERSION` and `tools`. Keep the console open until it reports success.
-3. Open the normal **Monado Next** launcher and select the profile named by the installer. If you were using **Vanilla**, select **DPS Meter** under **Mods & cheats**.
-4. Click **Play game**, then open **F1 → Cheats → Show Party DPS**. On a gamepad, Monado Next’s default shortcut for opening F1 is **Minus + Plus**.
+1. Close the game and extract the ZIP.
+2. Run **Install Party DPS.cmd** and wait for it to confirm the install.
+3. Open Monado Next. Under **Mods & cheats**, select the profile shown by the installer.
+4. Click **Play game**. In game, open **F1 → Cheats** and turn on **Show Party DPS**.
 
-The installer builds the meter on your PC using the generated game files from your existing setup. It backs up and replaces `xcde.exe` and updates the launcher’s matching hook marker. It uses the regular launcher, profile, and saves. The ZIP contains the add-on source and tools, with no game dump, game executable, or runtime DLL.
+If the installer asks for a folder, choose the game folder containing `xcde.exe` or the launcher folder containing `VERSION` and `tools`, as prompted.
 
 ## Controls
 
