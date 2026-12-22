@@ -1,6 +1,6 @@
 @echo off
 setlocal
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0Manage Xeno DPS.ps1" -Uninstall
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0installer\Manage Xeno DPS.ps1" -Uninstall
 set "result=%errorlevel%"
 echo.
 pause

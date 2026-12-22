@@ -2,17 +2,19 @@
 
 Xeno DPS Meter shows per-character DPS, critical hit percentage, highest hit, and total damage for the current or last fight.
 
-![Party DPS with sample combat numbers](DPS%20All%20Stats%20Preview.png)
+![Party DPS with sample combat numbers](images/dps-meter.png)
 
 ## Install
 
 Supports **Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4** on Windows, with a completed **Xenoblade Chronicles Definitive Edition Switch 2 Edition 2.0.0** setup.
 
-1. Close the game and extract the [ZIP](https://github.com/kevinkickback/xeno-dps-meter/archive/refs/heads/main.zip).
+1. Close the game and extract the `Xeno-DPS-Meter-*.zip` from the [latest release](https://github.com/kevinkickback/xeno-dps-meter/releases/latest).
 2. Run **Install Party DPS.cmd**, choose your recomp, and select its game folder. Wait for the installer to finish.
 3. Open your usual launcher and play. **Monado Next** users select the profile shown by the installer and enable **F1 → Cheats → Show Party DPS**. **XC1DE NS2 Recomp** users are ready to play.
 
 Choose the folder containing `xcde.exe` for Monado Next or `xc1de_boot.exe` for XC1DE NS2 Recomp. Folder names and drive letters are up to you. If Monado Next’s launcher is separate, the installer may also ask for the folder containing `VERSION` and `tools`.
+
+Each release includes a SHA-256 checksum and GitHub build provenance. With GitHub CLI, run `gh attestation verify <downloaded-zip> --repo kevinkickback/xeno-dps-meter` to verify the ZIP.
 
 ## Controls
 
@@ -26,7 +28,7 @@ The meter hides during game menus and detected cutscenes. Temporary hiding keeps
 
 ## XC1DE NS2 Recomp
 
-The [XC1DE NS2 Recomp adapter](xc1de/README.md) keeps the meter available after **Save and rebuild** in the Cheat Manager.
+The [XC1DE NS2 Recomp adapter](xc1de.md) keeps the meter available after a rebuild through the installation’s setup pipeline.
 
 ## Uninstall or troubleshoot
 
@@ -34,4 +36,4 @@ The [XC1DE NS2 Recomp adapter](xc1de/README.md) keeps the meter available after 
 - If the installer reports missing build files or a mismatched runtime, finish or repair the supported setup using its normal launcher.
 - If the F1 setting is enabled and the meter is missing, check `monado-dps-status.tsv` in the game folder. Confirm **Party DPS** is checked under **Mods & cheats → Installed packages** in the profile you launched. Press **F8** during gameplay to clear a temporary hide.
 
-Party DPS is an independent add-on distributed under [GPL-3.0-or-later](LICENSE). It uses battle hooks documented in [Monado Next](https://github.com/danekon1/monado-next) and character rows documented by [Xenoblade Data](https://xenobladedata.github.io/xb1de/bdat/bdat_common/BTL_pclist.html). See the [maintainer proposal](UPSTREAM_PROPOSAL.md) for the implementation details and acceptance tests.
+Party DPS is an independent add-on distributed under [GPL-3.0-or-later](../LICENSE). It uses battle hooks documented in [Monado Next](https://github.com/danekon1/monado-next) and character rows documented by [Xenoblade Data](https://xenobladedata.github.io/xb1de/bdat/bdat_common/BTL_pclist.html). See the [maintainer proposal](https://github.com/kevinkickback/xeno-dps-meter/blob/main/docs/upstream-proposal.md) for the implementation details and acceptance tests.

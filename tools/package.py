@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Build the source-only Party DPS release archive from an explicit file list."""
+
+import argparse
+from pathlib import Path
+import re
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+
+FILES = (
+    "LICENSE",
+    "Install Party DPS.cmd",
+    "Uninstall Party DPS.cmd",
+    "docs/README.md",
+    "docs/images/dps-meter.png",
+    "docs/xc1de.md",
+    "installer/Manage Xeno DPS.ps1",
+    "installer/monado-next/Install Monado DPS.ps1",
+    "installer/monado-next/build.py",
+    "installer/monado-next/BB7B2F62784F5FAA.txt",
+    "installer/xc1de/deploy.py",
+    "installer/xc1de/xeno_dps_port.py",
+    "src/xeno_dps_signatures.py",
+    "src/xeno_dps.cpp",
+)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", required=True, help="Release version, without the v prefix")
+    args = parser.parse_args()
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", args.version):
+        parser.error("--version must use MAJOR.MINOR.PATCH")
+
+    root = Path(__file__).resolve().parents[1]
+    folder = f"Xeno-DPS-Meter-{args.version}"
+    destination = root / "dist" / f"{folder}.zip"
+    contents = []
+    for name in FILES:
+        path = root / name
+        if path.resolve(strict=True) != path:
+            raise ValueError(f"Release input must be a regular file: {name}")
+        contents.append((name, path.read_bytes()))
+    destination.parent.mkdir(exist_ok=True)
+    with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
+        for name, data in contents:
+            entry = ZipInfo(f"{folder}/{name}", (2026, 1, 1, 0, 0, 0))
+            archive.writestr(entry, data, compress_type=ZIP_DEFLATED)
+    print(destination)

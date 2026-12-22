@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-root = Path(__file__).resolve().parent
+root = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description="Relink the DPS meter from a compatible Monado Next installation.")
 parser.add_argument("--package", type=Path, required=True)
 parser.add_argument("--install", type=Path, required=True)
@@ -27,7 +27,7 @@ zig = baseline / "tools/build/zig/zig.exe"
 include = baseline / "third_party/nxrecomp/recomp/include"
 stub = baseline / "xc2/src/xc2_stub.cpp"
 sys.path.insert(0, str(baseline / "tools/python/Lib/site-packages"))
-sys.path.insert(0, str(root))
+sys.path.insert(0, str(root / 'src'))
 from xeno_dps_signatures import verify_main
 
 if not __debug__:
@@ -143,7 +143,7 @@ resources = [resource] if resource.is_file() else []
 run(base + [
     '-std=c++20', '-O1', '-fno-exceptions', '-fno-rtti', '-Wl,--strip-debug',
     '-DXC2_MODULES_7', '@' + str(rsp), compiled_stub,
-    root / 'monado_dps.cpp', '-I' + str(include), '-I' + str(stub.parent),
+    root / 'src/xeno_dps.cpp', '-I' + str(include), '-I' + str(stub.parent),
     baseline / 'runtime/xc2_rt.lib', '-luser32', '-lgdi32', *resources, '-o', output,
 ])
 sys.path.insert(0, str(baseline / 'engine'))

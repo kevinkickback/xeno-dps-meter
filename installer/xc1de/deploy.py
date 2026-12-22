@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 PORT_FILES = ("xeno_dps_port.py", "xeno_dps_signatures.py", "xeno_dps_meter.cpp")
 IMPORT = "sys.path.insert(0, str(Path(__file__).resolve().parent))\nimport xeno_dps_port\n"
 COPY_DLL = """    for dll in cur_paths:
@@ -123,9 +123,9 @@ def deploy(install):
         for path in (setup, install / "xc1de_boot.exe", install / "build/install-manifest.json"):
             shutil.copy2(path, backup / path.name)
     for source, target in (
-        (ROOT / "xc1de/xeno_dps_port.py", "xeno_dps_port.py"),
-        (ROOT / "xeno_dps_signatures.py", "xeno_dps_signatures.py"),
-        (ROOT / "monado_dps.cpp", "xeno_dps_meter.cpp"),
+        (ROOT / "installer/xc1de/xeno_dps_port.py", "xeno_dps_port.py"),
+        (ROOT / "src/xeno_dps_signatures.py", "xeno_dps_signatures.py"),
+        (ROOT / "src/xeno_dps.cpp", "xeno_dps_meter.cpp"),
     ):
         replace_bytes(engine / target, source.read_bytes())
     replace_bytes(setup, compiled)

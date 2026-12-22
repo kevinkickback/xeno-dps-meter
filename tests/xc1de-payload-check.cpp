@@ -1,5 +1,5 @@
 #define XENO_DPS_XC1DE
-#include "../monado_dps.cpp"
+#include "../src/xeno_dps.cpp"
 #include <cassert>
 
 int main() {

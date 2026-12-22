@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Package and check the ZIP
+        id: package
+        shell: bash
+        run: |
+          archive="$(python3 tools/package.py --version "${GITHUB_REF_NAME#v}")"
+          python3 -m zipfile -t "$archive"
+          name="$(basename "$archive")"
+          (cd dist && sha256sum "$name" > "$name.sha256")
+          printf 'name=%s\n' "$name" >> "$GITHUB_OUTPUT"
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/${{ steps.package.outputs.name }}
+          create-storage-record: false
+      - name: Publish the ZIP and checksum
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ steps.package.outputs.name }}
+        run: |
+          sha256sum --check "$ARCHIVE.sha256"
+          gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Xeno DPS Meter $GITHUB_REF_NAME" --notes-file - <<'EOF'
+          Xeno DPS Meter supports Monado Next 0.1.7 and XC1DE NS2 Recomp 0.0.4 on Windows.
+          It displays party DPS, critical hit percentage, highest hit, and total damage.
+
+          Download the Xeno DPS Meter ZIP below, extract it, and run **Install Party DPS.cmd**.
+          Select your recomp and game folder, then use your usual launcher.
+
+          The ZIP comes with a SHA-256 checksum and GitHub build provenance.
+          EOF

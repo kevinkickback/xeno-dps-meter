@@ -4,13 +4,13 @@ This adapter targets MorpheusCode117’s **XC1DE NS2 Recomp 0.0.4** Windows pack
 
 - **F8** shows or hides the meter. **F9** unlocks arrow-key movement or locks the position.
 - **Tap L3 + R3** together while locked to show or hide it. **Hold L3 + R3** to unlock D-pad movement, then press **B / Cancel** to lock it.
-- The meter becomes available when the game reaches the field. **Save and rebuild** in the existing Cheat Manager keeps the meter linked into the game executable. The F1 menu setting is specific to Monado Next.
+- The meter becomes available when the game reaches the field. The installation’s setup pipeline keeps the meter linked when it rebuilds the game executable. The F1 menu setting is specific to Monado Next.
 
 ## Local deployment
 
 With the game closed, run **Install Party DPS.cmd**, choose **XC1DE NS2 Recomp**, and select its game folder. The installer runs an offline rebuild and saves the original setup script, boot executable, and build manifest under `work/xeno-dps-xc1de-backup` in the installation.
 
-Rebuild through the Cheat Manager. For an offline build that skips game and shader startup, run the following from the game folder:
+For an offline rebuild that skips game and shader startup, run the following from the game folder:
 
 ```powershell
 & .\app\tools\python\python.exe -u -B app\engine\xc1de_setup.py --repo app --install . --exefs exefs --skip ingest,shaders,done

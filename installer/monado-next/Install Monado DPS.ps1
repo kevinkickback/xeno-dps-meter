@@ -63,6 +63,7 @@ $state = Join-Path $install 'monado-data/party-dps'
 $manifest = Join-Path $state 'installation.json'
 $original = Join-Path $state 'xcde.original.exe'
 $originalMarker = Join-Path $state 'sites-exe.original.sha256'
+$projectRoot = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $cheat = Join-Path $PSScriptRoot 'BB7B2F62784F5FAA.txt'
 $supersededCheatHash = '444B09A792D1B0F8E7DDF15C6239B68A8D1189B5CCB8834BE0E8C7141C7BE3B4'
 $baseline = $env:MONADO_NEXT_BASELINE_DIR
@@ -184,7 +185,7 @@ try {
     $buildArgs = @((Join-Path $PSScriptRoot 'build.py'), '--package', $package, '--install', $install,
         '--baseline', $baseline, '--original-sha256', $stockHash)
     if (Test-Path -LiteralPath $original -PathType Leaf) { $buildArgs += @('--original', $original) }
-    $candidate = Join-Path $PSScriptRoot 'stage/xcde.dps-next.exe'
+    $candidate = Join-Path $projectRoot 'stage/xcde.dps-next.exe'
     if ($BuildOnly -or $Rebuild -or !$previous -or $currentHash -eq $stockHash -or $previous.PackageVersion -ne $release) {
         & $python -X utf8 @buildArgs
         if ($LASTEXITCODE) { throw 'The local DPS executable could not be rebuilt.' }
@@ -274,7 +275,7 @@ try {
         if ($cleaned -cne $selection) { Write-AtomicText $selector $cleaned }
     }
     $liveSettings = Join-Path $install 'monado-dps.ini'
-    $testSettings = Join-Path $PSScriptRoot 'stage/monado-dps.ini'
+    $testSettings = Join-Path $projectRoot 'stage/monado-dps.ini'
     if (!(Test-Path -LiteralPath $liveSettings) -and (Test-Path -LiteralPath $testSettings -PathType Leaf)) {
         Write-AtomicText $liveSettings (Get-Content -LiteralPath $testSettings -Raw)
     }

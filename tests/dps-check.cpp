@@ -1,4 +1,4 @@
-#include "../monado_dps.cpp"
+#include "../src/xeno_dps.cpp"
 #include <cassert>
 
 template<typename T> void Put(uint64_t address, T value) {

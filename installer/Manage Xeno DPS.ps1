@@ -46,7 +46,7 @@ if ($Recomp -eq 'MonadoNext') {
     $params = @{ InstallDirectory = $install; Interactive = $true; Uninstall = $Uninstall; Rebuild = $Rebuild }
     if ($PackageDirectory) { $params.PackageDirectory = $PackageDirectory }
     if ($Profile) { $params.Profile = $Profile }
-    & (Join-Path $PSScriptRoot 'Install Monado DPS.ps1') @params
+    & (Join-Path $PSScriptRoot 'monado-next/Install Monado DPS.ps1') @params
 } else {
     if ($PackageDirectory -or $Profile) { throw 'XC1DE NS2 Recomp uses the files and settings in its game folder.' }
     $python = Join-Path $install 'app/tools/python/python.exe'
