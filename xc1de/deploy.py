@@ -6,9 +6,12 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 
 
 ROOT = Path(__file__).resolve().parent.parent
+PORT_FILES = ("xeno_dps_port.py", "xeno_dps_signatures.py", "xeno_dps_meter.cpp")
 IMPORT = "sys.path.insert(0, str(Path(__file__).resolve().parent))\nimport xeno_dps_port\n"
 COPY_DLL = """    for dll in cur_paths:
         if not r.dry:
@@ -79,14 +82,29 @@ def replace_bytes(path, contents):
         pending.unlink(missing_ok=True)
 
 
-def deploy(install):
+def validate_install(install):
     if (install / "PAYLOAD-VERSION").read_text(encoding="utf-8-sig").strip() != "0.0.4":
         raise ValueError("This port expects XC1DE NS2 Recomp 0.0.4.")
+    stock_runtime = install / "app/runtime/xc1de_rt.dll"
+    runtime = install / "xc1de_rt.dll"
+    checksum = digest(runtime)
+    if checksum != digest(stock_runtime):
+        raise ValueError("The installed runtime must match the stock package DLL.")
+    return checksum, runtime.stat().st_mtime_ns
+
+
+def patched_setup(stock):
+    decoded = stock.decode("utf-8")
+    patched = integration(decoded.replace("\r\n", "\n"))
+    if "\r\n" in decoded:
+        patched = patched.replace("\n", "\r\n")
+    return patched.encode("utf-8")
+
+
+def deploy(install):
+    validate_install(install)
     engine = install / "app/engine"
     setup = engine / "xc1de_setup.py"
-    stock_runtime = install / "app/runtime/xc1de_rt.dll"
-    if digest(install / "xc1de_rt.dll") != digest(stock_runtime):
-        raise ValueError("The installed runtime must match the stock package DLL.")
     backup = install / "work/xeno-dps-xc1de-backup"
     original = backup / setup.name
     live = setup.read_bytes()
@@ -96,12 +114,8 @@ def deploy(install):
         stock = live
         if original.exists() and original.read_bytes() != stock:
             raise ValueError("The XC1DE setup script has changed since the saved original.")
-    decoded = stock.decode("utf-8")
-    patched = integration(decoded.replace("\r\n", "\n"))
-    if "\r\n" in decoded:
-        patched = patched.replace("\n", "\r\n")
-    compile(patched, str(setup), "exec")
-    compiled = patched.encode("utf-8")
+    compiled = patched_setup(stock)
+    compile(compiled, str(setup), "exec")
     if live != stock and live != compiled:
         raise ValueError("The installed XC1DE integration has local changes.")
     if not original.exists():
@@ -118,11 +132,73 @@ def deploy(install):
     print(f"Xeno DPS rebuild integration installed. Original setup and boot backup: {backup}")
 
 
+def rebuild(install, setup):
+    runtime_before = validate_install(install)
+    subprocess.run([
+        sys.executable, "-u", "-B", str(setup), "--repo", str(install / "app"),
+        "--install", str(install), "--exefs", str(install / "exefs"), "--skip", "ingest,shaders,done",
+    ], cwd=install, check=True)
+    if validate_install(install) != runtime_before:
+        raise ValueError("The runtime changed during the rebuild.")
+
+
+def uninstall(install):
+    engine = install / "app/engine"
+    setup = engine / "xc1de_setup.py"
+    live = setup.read_bytes()
+    if IMPORT.encode() not in live.replace(b"\r\n", b"\n"):
+        print("Xeno DPS is already uninstalled from this XC1DE game folder.")
+        return
+    original = install / "work/xeno-dps-xc1de-backup" / setup.name
+    stock = original.read_bytes()
+    if live != patched_setup(stock):
+        raise ValueError("The installed XC1DE integration has local changes.")
+
+    # Relink the current cheat selection using the original setup logic. The
+    # temporary copy excludes the DLL copy and installs the new EXE atomically.
+    restore = replace_once(stock.decode("utf-8").replace("\r\n", "\n"), COPY_DLL, COPY_DLL.replace(
+        "    for dll in cur_paths:\n", '    for dll in cur_paths:\n        if dll.name.lower() == "xc1de_rt.dll":\n            continue\n'))
+    restore = replace_once(restore, STOCK_LINK, '''    candidate = install / "build/xeno-dps-stock.candidate.exe"
+    argv[-1] = str(candidate)
+    if r.run(argv) != 0:
+        return r.end_step("link", started, False, "the stock executable did not link")
+    if not r.dry:
+        clear_high_entropy_va(candidate)
+        os.replace(candidate, exe)''')
+    temporary = engine / f"xeno_dps_stock_{os.getpid()}.py"
+    candidate = install / "build/xeno-dps-stock.candidate.exe"
+    try:
+        replace_bytes(temporary, restore.encode("utf-8"))
+        rebuild(install, temporary)
+        exe = install / "xc1de_boot.exe"
+        marker = install / "build/xeno-dps/boot.sha256"
+        if not exe.is_file() or (marker.is_file() and marker.read_text(encoding="ascii").strip() == digest(exe)):
+            raise ValueError("The stock rebuild did not replace the meter executable.")
+        replace_bytes(setup, stock)
+        for name in PORT_FILES:
+            (engine / name).unlink(missing_ok=True)
+        marker.unlink(missing_ok=True)
+    finally:
+        candidate.unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
+    print("Xeno DPS removed and the stock XC1DE executable rebuilt with the current cheat settings.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install", type=Path, required=True)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--uninstall", action="store_true")
+    action.add_argument("--deploy-only", action="store_true")
     args = parser.parse_args()
     try:
-        deploy(args.install.resolve(strict=True))
-    except (OSError, ValueError) as error:
+        install = args.install.resolve(strict=True)
+        if args.uninstall:
+            uninstall(install)
+        else:
+            deploy(install)
+            if not args.deploy_only:
+                rebuild(install, install / "app/engine/xc1de_setup.py")
+                print("Installed Xeno DPS for XC1DE. Use the normal launcher and F8 to show or hide the meter.")
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from pathlib import PureWindowsPath
 import argparse
 import hashlib
 import os
@@ -117,16 +118,25 @@ with ThreadPoolExecutor(max_workers=3) as executor:
 
 link_objects = []
 swapped = set()
-for line in objects.read_text(encoding='ascii').splitlines():
-    obj = Path(line.strip('"'))
-    assert obj.is_file() and obj.is_relative_to(install)
+object_root = objects.parent.resolve()
+for line in objects.read_text(encoding='utf-8-sig').splitlines():
+    # A completed Monado Next setup writes absolute paths here. If the player
+    # moves it, reuse the same object path under the selected installation.
+    parts = PureWindowsPath(line.strip('"')).parts
+    locations = [i for i in range(len(parts) - 2)
+                 if tuple(part.lower() for part in parts[i:i + 2]) == ('build', 'obj-zig')]
+    if not locations or '..' in parts[locations[-1] + 2:]:
+        raise ValueError('Unrecognized local object path in objects.rsp.')
+    obj = object_root.joinpath(*parts[locations[-1] + 2:]).resolve(strict=True)
+    if not obj.is_file() or not obj.is_relative_to(object_root):
+        raise ValueError(f'Object is outside the selected installation: {obj}')
     if obj.parent.name == 'main' and obj.stem in replacements:
         swapped.add(obj.stem)
         obj = replacements[obj.stem]
     link_objects.append(f'"{obj}"')
 assert swapped == replacements.keys()
 rsp = objroot / 'dps-objects.rsp'
-rsp.write_text('\n'.join(link_objects) + '\n', encoding='ascii')
+rsp.write_text('\n'.join(link_objects) + '\n', encoding='utf-8')
 resource = objects.parent / 'app.rc'
 resources = [resource] if resource.is_file() else []
 

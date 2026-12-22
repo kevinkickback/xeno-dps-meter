@@ -11,6 +11,7 @@ FILES = (
     "LICENSE",
     "Install Party DPS.cmd",
     "Uninstall Party DPS.cmd",
+    "Manage Xeno DPS.ps1",
     "Install Monado DPS.ps1",
     "build.py",
     "xeno_dps_signatures.py",
@@ -18,12 +19,15 @@ FILES = (
     "BB7B2F62784F5FAA.txt",
     "DPS All Stats Preview.png",
     "DPS Roster Preview.png",
+    "xc1de/README.md",
+    "xc1de/deploy.py",
+    "xc1de/xeno_dps_port.py",
 )
 
 
 if __name__ == "__main__":
     root = Path(__file__).resolve().parent
-    folder = "Monado-Next-Party-DPS-0.1.0"
+    folder = "Xeno-DPS-Meter-0.2.0"
     destination = root / "dist" / f"{folder}.zip"
     contents = [(name, (root / name).read_bytes()) for name in FILES]
     destination.parent.mkdir(exist_ok=True)
