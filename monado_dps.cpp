@@ -71,6 +71,15 @@ std::atomic<bool> recording{false};
 std::atomic<uint64_t> observedWorld{0};
 std::atomic<uint64_t> lastDamageWorld{0};
 bool standalone = false;
+#ifdef XENO_DPS_XC1DE
+constexpr bool xc1dePort = true;
+constexpr auto MeterSettings = L"xeno-dps.ini";
+constexpr auto StatusLog = "xeno-dps-status.tsv";
+#else
+constexpr bool xc1dePort = false;
+constexpr auto MeterSettings = L"monado-dps.ini";
+constexpr auto StatusLog = "monado-dps-status.tsv";
+#endif
 
 std::wstring Environment(const wchar_t* key) {
     const auto size = GetEnvironmentVariableW(key, nullptr, 0);
@@ -96,7 +105,7 @@ bool HasLine(const std::filesystem::path& file, std::string_view wanted) {
 }
 
 bool ProfileEnabled() {
-    if (standalone) return true;
+    if (standalone || xc1dePort) return true;
     if (profileMods.empty()) return false;
     std::error_code error;
     if (!std::filesystem::is_regular_file(profileMods / DpsPackage / L"cheats/BB7B2F62784F5FAA.txt", error))
@@ -219,7 +228,7 @@ void Trace(const char* type, uint64_t first = 0, uint64_t second = 0, uint64_t v
 
 void Status(const char* event, const char* detail) {
     if (standalone) return;
-    if (auto* log = std::fopen("monado-dps-status.tsv", "a")) {
+    if (auto* log = std::fopen(StatusLog, "a")) {
         std::fprintf(log, "%llu\t%s\t%s\n", static_cast<unsigned long long>(GetTickCount64()), event, detail);
         std::fclose(log);
     }
@@ -1049,7 +1058,7 @@ void MonadoDpsController(Ctx* context) {
 void MonadoDpsStart() {
     standalone = Environment(L"MONADO_DPS_STANDALONE") == L"1";
     profileMods = Environment(L"NXRT_FS_MODS");
-    if (!standalone) {
+    if (!standalone && !xc1dePort) {
         if (profileMods.empty()) return;
         const auto disabled = L"," + Environment(L"NXRT_MODS_DISABLED") + L",";
         if (disabled.find(L",Party DPS,") != std::wstring::npos) return;
@@ -1061,7 +1070,7 @@ void MonadoDpsStart() {
     Status("profile", recording.load(std::memory_order_relaxed) ? "startup-enabled" : "startup-disabled");
     char value[8]{};
     trace = GetEnvironmentVariableA("MONADO_DPS_TRACE", value, sizeof(value)) != 0 && value[0] == '1';
-    const auto length = GetFullPathNameW(L"monado-dps.ini", MAX_PATH, settingsFile, nullptr);
+    const auto length = GetFullPathNameW(MeterSettings, MAX_PATH, settingsFile, nullptr);
     if (!length || length >= MAX_PATH) settingsFile[0] = 0;
     Trace("boot");
     if (const auto thread = CreateThread(nullptr, 0, HudThread, nullptr, 0, nullptr)) CloseHandle(thread);
@@ -1112,10 +1121,12 @@ void MonadoDpsBattleResult() {
 
 void MonadoDpsDamage(Ctx* context, bool direct) {
     if (!recording.load(std::memory_order_relaxed)) return;
-    const int damage = context->v[0].s32[0];
-    if (damage <= 0 || (direct && (context->x[20] & 1))) return;
     const uint64_t frame = context->x[29];
     if (frame - context->x[31] != (direct ? 0x130 : 0x3bb0)) return;
+    const auto payload = context->x[31] + (direct ? 0x10 : 0x50);
+    // XC1DE observes the finalized payload after the static damage cheat, if present.
+    const int damage = xc1dePort ? Guest<int32_t>(payload + 0x20) : context->v[0].s32[0];
+    if (damage <= 0 || (direct && (context->x[20] & 1))) return;
 
     const auto source = frame - (direct ? 0x10 : 0x80);
     const auto target = frame - (direct ? 0x20 : 0x70);
@@ -1123,9 +1134,9 @@ void MonadoDpsDamage(Ctx* context, bool direct) {
     const uint64_t actor = Guest<uint64_t>(source);
     if (!actor || !Guest<uint64_t>(target)) return;
 
-    // The linked dispatch merges stack flags into the copied payload. Its mask,
-    // like the direct path's mask, preserves the critical bit already in x8.
-    const auto flags = context->x[8] | (direct ? 0 : Guest<uint32_t>(context->x[31] + 0x34));
+    // The native HUD reads the critical bit from word 0x2c of the damage payload.
+    const auto flags = xc1dePort ? Guest<uint32_t>(payload + 0x2c)
+        : context->x[8] | (direct ? 0 : Guest<uint32_t>(context->x[31] + 0x34));
     const bool critical = (flags & CriticalHitFlag) != 0;
 
     AcquireSRWLockExclusive(&lock);

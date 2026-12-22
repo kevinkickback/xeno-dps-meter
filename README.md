@@ -25,6 +25,10 @@ The installer builds the meter on your PC using the generated game files from yo
 
 The meter hides during game menus and detected cutscenes. Use **Show Party DPS** in F1 to turn tracking off. Temporary hiding keeps tracking active. Crit % counts positive damage events flagged as critical by the game. Multi-hit Arts can contribute several events. After a battle, the meter keeps the last totals. The fallback can split a fight after a long gap between hits.
 
+## XC1DE NS2 Recomp
+
+This branch also has a separate [XC1DE NS2 Recomp 0.0.4 adapter](xc1de/README.md). It uses that recomp’s existing launcher and rebuild process.
+
 ## Uninstall or troubleshoot
 
 - Close the game and run **Uninstall Party DPS.cmd** to restore the backed-up executable and hook marker. Backups are under `monado-data/party-dps` in the game folder. Keep this extracted ZIP for uninstalling.

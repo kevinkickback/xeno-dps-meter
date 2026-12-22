@@ -26,62 +26,15 @@ zig = baseline / "tools/build/zig/zig.exe"
 include = baseline / "third_party/nxrecomp/recomp/include"
 stub = baseline / "xc2/src/xc2_stub.cpp"
 sys.path.insert(0, str(baseline / "tools/python/Lib/site-packages"))
-from nxrecomp.nso import nso_info
+sys.path.insert(0, str(root))
+from xeno_dps_signatures import verify_main
 
 if not __debug__:
     raise SystemExit("Compatibility checks require Python to run without optimization.")
-build_id = "bb7b2f62784f5faa1282aa5f5c61ef168763dcd7000000000000000000000000"
-image_path = install / "exefs/main"
-info = nso_info(image_path.read_bytes())
-assert info["build_id"] == build_id and all(segment["sha_ok"] for segment in info["segments"])
+verify_main(install / "exefs/main")
 with (args.original or (install / "xcde.exe")).open("rb") as original:
     digest = hashlib.file_digest(original, "sha256").hexdigest()
 assert digest == args.original_sha256.lower(), "The verified original executable changed before relinking."
-image = info["segments"][0]["data"]
-assert info["segments"][0]["vaddr"] == 0
-for address, signature in {
-    0x4fe468: 'a83240b908791112e00f803d0801092ae84300b9',
-    0x4fc89c: '280104b8e88340b92001833c09028c120801090a',
-    0x4fc7a0: 'e83700b9',
-    0x4fc8a8: '09028c120801090ae93740b92801082a29018052',
-    # The native HUD takes damage bit 8 and uses it for the critical animation.
-    0x4fde34: '292c40b9490080364a0700344b3400f06b611191200840fdea1b00b92a210853ea7300392a3d0f53',
-    0x22df60: 'c84a00f0086111917fe200b9fd7b41a908410091686a00f9',
-    0x22e06c: '2080c03c286041f803c00339f30300aaf40302aa08600ef82800805200808d3c',
-    0x22ec30: '09b343393f05007141010054293e0090294d0591aa3d00b04a4939911f010072a80180524101899a',
-    0x400090: '7f2303d5e80f1cfcfdfb00a9',
-    0x400350: '7f2303d5e80f1cfcfdfb00a9',
-    0x0316a0: '7f2303d5ff4303d1fd7b07a9',
-    0x0316e4: '214e009021bc3d91',
-    0x4e45e4: '1f050071a80180520201959aa8be0094',
-    0x4e4614: '880a4079685a0179',
-    0x61cb70: '080040f9a92d00f0080140f9',
-    0x61c960: '080040f9080140f9083d43f900010391c0035fd6',
-    0x58cf30: 'a83200b0e023009108f543f9080140f9',
-    0x58cf68: '0848453900050153',
-    0x0e4530: '084c483900050153',
-    0x58d610: '004952d3',
-    0x58d650: '005d57d3',
-    0x2496cc: '08a840f9680318b7',
-    0x3290c: 'e8003037480118b7',
-    0x58e5a8: '010780520110a072644bed97',
-    0x51cdc8: '284d289b0241029144ddff97',
-    0x61ca90: '295142f9290180b9089948f9007969f8',
-    0x5c2158: 'e803152ad716088be8865ff8092100d1',
-    0x5c4df0: 'c02100d000501191',
-    0x5b9220: '602100b0006c1a91',
-    0x5b3cc0: 'c02100d000003d91',
-    0x5b8710: '202200b000883591',
-    # GetNpadState and the game's next instruction for each supported pad style.
-    0x97aa28: 'e0030091a11300d1485f0194e2030091e00313aa',
-    0x97aa94: 'a11300d1b8c20eb9315f0194e2030091e00313aa',
-    0x97aac0: 'e0030091a11300d12a5f0194e2030091e00313aa',
-    0x97aafc: 'e0030091a11300d11f5f0194e2030091e00313aa',
-    0x97ab7c: 'e0030091a11300d1035f0194e2030091e00313aa',
-}.items():
-    expected = bytes.fromhex(signature)
-    actual = image[address:address + len(expected)]
-    assert actual == expected, (hex(address), actual.hex())
 
 output = args.output.resolve()
 destination = output.parent

@@ -13,6 +13,7 @@ FILES = (
     "Uninstall Party DPS.cmd",
     "Install Monado DPS.ps1",
     "build.py",
+    "xeno_dps_signatures.py",
     "monado_dps.cpp",
     "BB7B2F62784F5FAA.txt",
     "DPS All Stats Preview.png",
