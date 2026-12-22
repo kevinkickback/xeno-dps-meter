@@ -1,6 +1,6 @@
-# Party DPS for Monado Next
+# Xeno DPS Meter
 
-Party DPS adds a small meter beside the minimap with per-character DPS, critical hit percentage, highest hit, and total damage for the current or last fight.
+Xeno DPS Meter adds a small display beside the minimap with per-character DPS, critical hit percentage, highest hit, and total damage for the current or last fight. Monado Next is the currently supported recomp. Support for other recomps is a future goal.
 
 ![Party DPS with sample combat numbers](DPS%20All%20Stats%20Preview.png)
 
