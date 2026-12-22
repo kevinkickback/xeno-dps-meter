@@ -1,0 +1,7 @@
+/dist/
+/obj/
+/stage/
+/zig-global/
+/zig-local/
+__pycache__/
+*.log

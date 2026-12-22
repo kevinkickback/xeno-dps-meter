@@ -1,0 +1,76 @@
+#include "../monado_dps.cpp"
+#include <cassert>
+
+int main() {
+    Meter demo{};
+    demo.started = 1000;
+    demo.lastHit = 40300;
+    demo.active = true;
+    demo.actorCount = 3;
+    demo.actors[0] = {100, 55267, 1, 6184, 52, 11};
+    demo.actors[1] = {200, 17384, 2, 2129, 34, 3};
+    demo.actors[2] = {300, 33690, 3, 4292, 47, 8};
+
+    BarAnimation motion;
+    auto order = UpdateBars(demo, motion, 1000);
+    assert(order[0] == 0 && order[1] == 2 && order[2] == 1);
+    assert(motion.moving && motion.widths[0] > 0 && motion.widths[0] < 1);
+    UpdateBars(demo, motion, 2000);
+    assert(!motion.moving && motion.widths[0] == 1);
+    const auto previousWidth = motion.widths[2];
+    demo.actors[0].damage *= 2;
+    UpdateBars(demo, motion, 2048);
+    assert(motion.moving && motion.widths[2] < previousWidth && motion.widths[2] > previousWidth / 2);
+    demo.actors[0].damage = 15000;
+    order = UpdateBars(demo, motion, 2100);
+    assert(order[0] == 2 && order[2] == 0);
+    demo.started = 2100;
+    demo.actorCount = 0;
+    UpdateBars(demo, motion, 2150);
+    assert(!motion.moving && motion.widths[0] == 0 && motion.widths[2] == 0);
+
+    demo.started = 1000;
+    demo.actorCount = 3;
+    demo.actors[0].damage = 55267;
+    const int height = PanelHeight(demo.actorCount, false, false);
+    BITMAPINFO info{};
+    auto& dib = info.bmiHeader;
+    dib.biSize = sizeof(dib);
+    dib.biWidth = PanelWidth;
+    dib.biHeight = -height;
+    dib.biPlanes = 1;
+    dib.biBitCount = 32;
+    dib.biCompression = BI_RGB;
+    dib.biSizeImage = PanelWidth * height * 4;
+    HDC dc = CreateCompatibleDC(nullptr);
+    void* pixels = nullptr;
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    assert(dc && bitmap && pixels);
+    auto original = SelectObject(dc, bitmap);
+    motion = {};
+    UpdateBars(demo, motion, 1000);
+    DrawMeter(dc, {0, 0, PanelWidth, height}, demo, motion, 2000, false, false);
+    GdiFlush();
+    assert(GetPixel(dc, 0, 0) != GetPixel(dc, 12, 2));
+    assert(GetPixel(dc, 6, 8) != GetPixel(dc, 6, 25));
+    assert(GetPixel(dc, 24, RowTop + 12) != GetPixel(dc, 5, RowTop + 12));
+    const int bar = RowTop + RowPitch(false) - 5;
+    assert(GetPixel(dc, 270, bar) != GetPixel(dc, 270, bar + RowPitch(false)));
+    assert(GetPixel(dc, 120, bar + RowPitch(false) * 2) != GetPixel(dc, 230, bar + RowPitch(false) * 2));
+    assert(GetPixel(dc, 230, bar + RowPitch(false) * 2) == RGB(76, 63, 54));
+    assert(GetPixel(dc, 230, bar + RowPitch(false) * 2 - 3) == RGB(48, 40, 34));
+    BITMAPFILEHEADER file{};
+    file.bfType = 0x4d42;
+    file.bfOffBits = sizeof(file) + sizeof(dib);
+    file.bfSize = file.bfOffBits + dib.biSizeImage;
+    auto* output = std::fopen("dps-all-stats-preview.bmp", "wb");
+    assert(output);
+    std::fwrite(&file, sizeof(file), 1, output);
+    std::fwrite(&dib, sizeof(dib), 1, output);
+    std::fwrite(pixels, dib.biSizeImage, 1, output);
+    std::fclose(output);
+    SelectObject(dc, original);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    std::puts("PASS: entry, shrink, re-rank, reset, and offscreen GDI render");
+}

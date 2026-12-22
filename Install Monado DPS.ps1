@@ -1,0 +1,286 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#requires -Version 5.1
+[CmdletBinding()]
+param(
+    [string]$InstallDirectory,
+    [string]$PackageDirectory,
+    [string]$Profile,
+    [switch]$Interactive,
+    [switch]$BuildOnly,
+    [switch]$Rebuild,
+    [switch]$Uninstall
+)
+
+$ErrorActionPreference = 'Stop'
+$release = '0.1.0'
+$launcherSettings = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Monado Next/launcher.json'
+if (Test-Path -LiteralPath $launcherSettings -PathType Leaf) {
+    $launcherSettings = Get-Content -LiteralPath $launcherSettings -Raw | ConvertFrom-Json
+}
+function Select-Folder([string]$description) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = New-Object Windows.Forms.FolderBrowserDialog
+    try {
+        $dialog.Description = $description
+        $dialog.ShowNewFolderButton = $false
+        if ($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { throw 'Folder selection cancelled.' }
+        $dialog.SelectedPath
+    } finally { $dialog.Dispose() }
+}
+
+if (!$InstallDirectory) {
+    $InstallDirectory = $launcherSettings.Install
+    if ($Interactive -and (!$InstallDirectory -or !(Test-Path -LiteralPath (Join-Path $InstallDirectory 'xcde.exe') -PathType Leaf))) {
+        $InstallDirectory = Select-Folder 'Select the existing Monado Next game folder containing xcde.exe.'
+    }
+}
+if (!$InstallDirectory) { throw 'Pass -InstallDirectory with the existing Monado Next game folder.' }
+$install = (Resolve-Path -LiteralPath $InstallDirectory).ProviderPath
+if (!$PackageDirectory) {
+    for ($folder = Get-Item -LiteralPath $install; $folder; $folder = $folder.Parent) {
+        if ((Test-Path -LiteralPath (Join-Path $folder.FullName 'tools/local_data.py') -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $folder.FullName 'VERSION') -PathType Leaf)) {
+            $PackageDirectory = $folder.FullName
+            break
+        }
+    }
+    if (!$PackageDirectory -and $Interactive) {
+        $PackageDirectory = Select-Folder 'Select the Monado Next 0.1.7 launcher folder containing VERSION and tools.'
+    }
+}
+if (!$PackageDirectory) { throw 'Pass -PackageDirectory with the Monado Next 0.1.7 launcher folder.' }
+$package = (Resolve-Path -LiteralPath $PackageDirectory).ProviderPath
+if (!$Profile) { $Profile = $launcherSettings.Profile }
+if (!$Profile -or $Profile -ieq 'Vanilla') { $Profile = 'DPS Meter' }
+if ($Profile -notmatch '^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$' -or $Profile -match '[ .]$') {
+    throw 'Choose a valid Monado Next profile name.'
+}
+
+$game = Join-Path $install 'xcde.exe'
+$runtime = Join-Path $install 'xc2_rt.dll'
+$marker = Join-Path $install 'monado-data/sites-exe.sha256'
+$state = Join-Path $install 'monado-data/party-dps'
+$manifest = Join-Path $state 'installation.json'
+$original = Join-Path $state 'xcde.original.exe'
+$originalMarker = Join-Path $state 'sites-exe.original.sha256'
+$cheat = Join-Path $PSScriptRoot 'BB7B2F62784F5FAA.txt'
+$supersededCheatHash = '444B09A792D1B0F8E7DDF15C6239B68A8D1189B5CCB8834BE0E8C7141C7BE3B4'
+$baseline = $env:MONADO_NEXT_BASELINE_DIR
+if (!$baseline) { $baseline = Join-Path $package '.local/xcde-baseline' }
+$python = Join-Path $baseline 'tools/python/python.exe'
+$siteHash = 'D07A1AF405C3CED49C141166094350675053607AB0FDD5201C15E75358F29F10'
+$supportedRuntimeHash = 'DDF3ED4CCF6113666E79F009B2686B98D1F5A81162F1EB8BB80A565AAC3D7D21'
+
+function Hash([string]$path) {
+    (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+}
+
+function Assert-GameClosed {
+    if (Get-Process -Name xcde -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $game }) {
+        throw 'Close the regular Monado Next game before changing its executable.'
+    }
+}
+
+function Write-AtomicText([string]$path, [string]$content) {
+    $temp = "$path.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($temp, $content, [Text.UTF8Encoding]::new($false))
+        Move-AtomicFile $temp $path
+    } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp }
+    }
+}
+
+function Move-AtomicFile([string]$source, [string]$target) {
+    if (Test-Path -LiteralPath $target) {
+        [IO.File]::Replace($source, $target, [NullString]::Value)
+    } else {
+        [IO.File]::Move($source, $target)
+    }
+}
+
+function Install-Executable([string]$source) {
+    $temp = Join-Path $install ("xcde.dps.$([Guid]::NewGuid().ToString('N')).tmp")
+    try {
+        Copy-Item -LiteralPath $source -Destination $temp
+        if ((Hash $temp) -ne (Hash $source)) { throw 'The staged executable copy failed its checksum.' }
+        Move-AtomicFile $temp $game
+    } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp }
+    }
+}
+
+$lock = [Threading.Mutex]::new($false, 'Local\MonadoNextPartyDpsInstaller')
+$ownsLock = $false
+try {
+    try { $ownsLock = $lock.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $ownsLock = $true }
+    if (!$ownsLock) { throw 'Another Party DPS installation is in progress.' }
+    if ((Get-Content -LiteralPath (Join-Path $package 'VERSION') -Raw).Trim() -ne '0.1.7') {
+        throw 'Party DPS 0.1.0 supports Monado Next 0.1.7 with the checked 2.0.0 game build.'
+    }
+    if ((Hash (Join-Path $package 'config/sites-main.txt')) -ne $siteHash) {
+        throw 'The selected Monado Next package uses a different hook configuration.'
+    }
+    if (!(Test-Path -LiteralPath $python -PathType Leaf)) {
+        throw 'The Monado Next build tools are missing. Use the launcher package that originally built the game.'
+    }
+    $runtimeHash = Hash $runtime
+    if (!$Uninstall -and $runtimeHash -ne $supportedRuntimeHash) {
+        throw 'The installed runtime does not match the Monado Next 0.1.7 runtime checked for this release.'
+    }
+    $bundledRuntime = Join-Path $package 'runtime/xc2_rt.dll'
+    if (!$Uninstall -and (Test-Path -LiteralPath $bundledRuntime -PathType Leaf) -and
+        (Hash $bundledRuntime) -ne $supportedRuntimeHash) {
+        throw 'The launcher is configured to sync a different runtime on its next launch.'
+    }
+    $currentHash = Hash $game
+    $currentMarker = (Get-Content -LiteralPath $marker -Raw).Trim()
+    $previous = $null
+    if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+        $previous = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+    }
+    if ($currentMarker -ne "$siteHash $currentHash") {
+        throw 'The launcher hook marker does not match the current executable. Use Monado Next to finish or repair its build.'
+    }
+    $stockHash = if ($previous) { $previous.OriginalExeSha256 } else { $currentHash }
+    if ($stockHash -notmatch '^[0-9A-Fa-f]{64}$') { throw 'The original executable checksum is missing from the installation record.' }
+    $stockMarker = "$siteHash $stockHash"
+    if ($currentHash -ne $stockHash -and (!$previous -or $currentHash -ne $previous.MeterExeSha256)) {
+        throw 'The current executable is neither the supported stock build nor an installed build recorded by this installer.'
+    }
+    if (Test-Path -LiteralPath $original -PathType Leaf) {
+        if ((Hash $original) -ne $stockHash) { throw 'The original executable backup has an unexpected checksum.' }
+    } elseif ($currentHash -ne $stockHash) {
+        throw 'The original executable backup is missing.'
+    }
+    if ((Test-Path -LiteralPath $originalMarker) -and (Get-Content -LiteralPath $originalMarker -Raw).Trim() -ne $stockMarker) {
+        throw 'The original launcher hook marker backup has unexpected content.'
+    }
+
+    if ($Uninstall) {
+        if ($BuildOnly) { throw 'Choose either -BuildOnly or -Uninstall.' }
+        if (!$previous) { throw 'There is no installation record to uninstall.' }
+        Assert-GameClosed
+        if ($currentHash -ne $stockHash) { Install-Executable $original }
+        if ($currentMarker -ne $stockMarker) { Write-AtomicText $marker "$stockMarker`n" }
+        foreach ($installedProfile in @($previous.Profiles)) {
+            $mod = Join-Path $install "monado-data/profiles/$installedProfile/mods/Party DPS"
+            $installedCheat = Join-Path $mod 'cheats/BB7B2F62784F5FAA.txt'
+            if (Test-Path -LiteralPath $installedCheat -PathType Leaf) {
+                $files = @(Get-ChildItem -LiteralPath $mod -File -Force -Recurse)
+                if ($files.Count -eq 1 -and (Hash $installedCheat) -in @((Hash $cheat), $supersededCheatHash)) {
+                    & $python -X utf8 (Join-Path $package 'tools/local_data.py') $install remove-mod $installedProfile 'Party DPS'
+                    if ($LASTEXITCODE) { throw 'The original EXE is restored, but the registered mod could not be retired.' }
+                }
+            }
+        }
+        if ((Hash $runtime) -ne $runtimeHash) { throw 'The runtime DLL changed outside this installer during the operation.' }
+        Write-Output "Original executable restored. Backup retained at $original"
+        return
+    }
+
+    if (!$BuildOnly) { Assert-GameClosed }
+    $buildArgs = @((Join-Path $PSScriptRoot 'build.py'), '--package', $package, '--install', $install,
+        '--baseline', $baseline, '--original-sha256', $stockHash)
+    if (Test-Path -LiteralPath $original -PathType Leaf) { $buildArgs += @('--original', $original) }
+    $candidate = Join-Path $PSScriptRoot 'stage/xcde.dps-next.exe'
+    if ($BuildOnly -or $Rebuild -or !$previous -or $currentHash -eq $stockHash -or $previous.PackageVersion -ne $release) {
+        & $python -X utf8 @buildArgs
+        if ($LASTEXITCODE) { throw 'The local DPS executable could not be rebuilt.' }
+        $meterHash = Hash $candidate
+    } else {
+        $meterHash = $previous.MeterExeSha256
+    }
+    if ($BuildOnly) {
+        Write-Output "Prepared $candidate"
+        return
+    }
+
+    Assert-GameClosed
+    if ((Hash $game) -ne $currentHash -or (Get-Content -LiteralPath $marker -Raw).Trim() -ne $currentMarker) {
+        throw 'Monado Next changed during the build. Run the installer again after the update finishes.'
+    }
+    $null = New-Item -ItemType Directory -Path $state -Force
+    if (!(Test-Path -LiteralPath $original)) {
+        $backupTemp = Join-Path $state 'xcde.backup-pending.exe'
+        Copy-Item -LiteralPath $game -Destination $backupTemp -Force
+        if ((Hash $backupTemp) -ne $stockHash) { throw 'The original executable backup could not be verified.' }
+        Move-AtomicFile $backupTemp $original
+    }
+    if (!(Test-Path -LiteralPath $originalMarker)) { Write-AtomicText $originalMarker "$stockMarker`n" }
+
+    $mod = Join-Path $install "monado-data/profiles/$Profile/mods/Party DPS"
+    $installedCheat = Join-Path $mod 'cheats/BB7B2F62784F5FAA.txt'
+    $upgradeCheat = $false
+    if (Test-Path -LiteralPath $mod) {
+        if (!(Test-Path -LiteralPath $installedCheat -PathType Leaf)) {
+            throw "The profile already contains a different Party DPS package: $mod"
+        }
+        $installedCheatHash = Hash $installedCheat
+        $upgradeCheat = $installedCheatHash -eq $supersededCheatHash
+        if (!$upgradeCheat -and $installedCheatHash -ne (Hash $cheat)) {
+            throw "The profile already contains a different Party DPS package: $mod"
+        }
+    }
+
+    $registered = @(@($previous.Profiles) + @($Profile) | Where-Object { $_ } | Select-Object -Unique)
+    $priorExecutable = $original
+    $priorManifest = if (Test-Path -LiteralPath $manifest) { Get-Content -LiteralPath $manifest -Raw }
+    if ($currentHash -ne $stockHash -and $currentHash -ne $meterHash) {
+        $priorExecutable = Join-Path $state "xcde.previous.$currentHash.exe"
+        if (!(Test-Path -LiteralPath $priorExecutable)) {
+            [IO.File]::Copy($game, $priorExecutable)
+        }
+        if ((Hash $priorExecutable) -ne $currentHash) { throw 'The preceding DPS executable backup could not be verified.' }
+    }
+    $nextManifest = ([ordered]@{
+        PackageVersion = $release
+        MeterExeSha256 = $meterHash
+        OriginalExeSha256 = $stockHash
+        Profiles = $registered
+    } | ConvertTo-Json) + "`n"
+    try {
+        if ($currentHash -ne $meterHash) {
+            Install-Executable $candidate
+            Write-AtomicText $marker "$siteHash $meterHash`n"
+        }
+        if ((Hash $game) -ne $meterHash -or (Hash $runtime) -ne $runtimeHash) {
+            throw 'The final executable or runtime checksum does not match the installation record.'
+        }
+        Write-AtomicText $manifest $nextManifest
+        if (!(Test-Path -LiteralPath $mod)) {
+            & $python -X utf8 (Join-Path $package 'tools/local_data.py') $install import-cheats $Profile 'Party DPS' $cheat
+            if ($LASTEXITCODE) { throw 'Monado Next rejected the Party DPS profile entry.' }
+        } elseif ($upgradeCheat) {
+            Write-AtomicText $installedCheat ([IO.File]::ReadAllText($cheat))
+        }
+    } catch {
+        if ($currentHash -ne $meterHash -and (Hash $game) -eq $meterHash) { Install-Executable $priorExecutable }
+        if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne $currentMarker) {
+            Write-AtomicText $marker "$currentMarker`n"
+        }
+        if ($priorManifest) {
+            Write-AtomicText $manifest $priorManifest
+        } elseif (Test-Path -LiteralPath $manifest -PathType Leaf) {
+            Remove-Item -LiteralPath $manifest
+        }
+        throw
+    }
+    $selector = Join-Path (Split-Path -Parent $mod) '.cheats_enabled.tsv'
+    if (Test-Path -LiteralPath $selector -PathType Leaf) {
+        $selection = [IO.File]::ReadAllText($selector)
+        $cleaned = $selection -creplace '(?m)^Party DPS\tKeep visible in menus and cutscenes(?:\r?\n|\r?$)', ''
+        if ($cleaned -cne $selection) { Write-AtomicText $selector $cleaned }
+    }
+    $liveSettings = Join-Path $install 'monado-dps.ini'
+    $testSettings = Join-Path $PSScriptRoot 'stage/monado-dps.ini'
+    if (!(Test-Path -LiteralPath $liveSettings) -and (Test-Path -LiteralPath $testSettings -PathType Leaf)) {
+        Write-AtomicText $liveSettings (Get-Content -LiteralPath $testSettings -Raw)
+    }
+    Write-Output "Installed in the '$Profile' profile. Use the normal Play button and enable Show Party DPS under F1 > Cheats."
+    Write-Output "Original executable backup: $original"
+} finally {
+    if ($ownsLock) { $lock.ReleaseMutex() }
+    $lock.Dispose()
+}

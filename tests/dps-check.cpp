@@ -1,0 +1,237 @@
+#include "../monado_dps.cpp"
+#include <cassert>
+
+template<typename T> void Put(uint64_t address, T value) {
+    *reinterpret_cast<T*>(address) = value;
+}
+
+int main() {
+    assert(!ProfileEnabled());
+    profileMods = std::filesystem::temp_directory_path() /
+        ("monado-dps-profile-check-" + std::to_string(GetCurrentProcessId()));
+    assert(std::filesystem::create_directory(profileMods));
+    const auto cheatDir = profileMods / DpsPackage / L"cheats";
+    std::filesystem::create_directories(cheatDir);
+    const auto selector = profileMods / L".cheats_enabled.tsv";
+    const auto disabledMods = profileMods / L".disabled.txt";
+    const auto cheatFile = cheatDir / L"BB7B2F62784F5FAA.txt";
+    std::ofstream(selector) << "Other Mod\tShow Party DPS\n";
+    assert(!ProfileEnabled());
+    std::ofstream(cheatFile) << "[Show Party DPS]\n40000000 00000000 00000000\n";
+    assert(!ProfileEnabled());
+    std::ofstream(selector, std::ios::binary) << "\xef\xbb\xbf" "Party DPS\tShow Party DPS\r\n";
+    assert(ProfileEnabled());
+    std::ofstream(disabledMods) << "Party DPS\n";
+    assert(!ProfileEnabled());
+    std::filesystem::remove(disabledMods);
+    assert(ProfileEnabled());
+    std::filesystem::remove(selector);
+    assert(!ProfileEnabled());
+    std::filesystem::remove(cheatFile);
+    std::filesystem::remove(cheatDir);
+    std::filesystem::remove(cheatDir.parent_path());
+    std::filesystem::remove(profileMods);
+    profileMods.clear();
+    standalone = true;
+    assert(ProfileEnabled());
+    SetRecording(true);
+    const RECT view{0, 0, 2560, 1440};
+    const POINT place = PanelOffset({DefaultX, DefaultY}, view, PanelHeight(3, false, false));
+    assert(place.x == 1786 && place.y == 40);
+    const POINT custom = PanelOffset({700, 91}, view, PanelHeight(3, false, true));
+    assert(custom.x + PanelWidth == 700 + SavedPositionWidth && custom.y == 91);
+    const POINT configured = PanelOffset({1874, 40}, view, PanelHeight(3, false, false));
+    assert(configured.x == place.x && configured.y == place.y);
+    assert(PanelWidth == 416 && PanelHeight(3, false, false) == 157);
+
+    ControllerShortcuts pad;
+    constexpr uint64_t otherButton = 1ULL << 7;
+    assert(pad.Update(PadSticks | otherButton, 1000) == otherButton);
+    assert(pad.Update(PadSticks >> 1 & PadSticks, 1080) == 0);
+    assert(pad.toggleVisibility && !pad.moving);
+    pad.toggleVisibility = false;
+    assert(!pad.Update(0, 1090) && !pad.toggleVisibility);
+    pad.Update(PadSticks, 1200);
+    pad.Update(PadSticks, 1849);
+    assert(!pad.moving);
+    pad.Update(PadSticks, 1850);
+    assert(pad.moving && !pad.toggleVisibility);
+    assert(pad.Update(PadRight | PadUp | otherButton, 1870) == otherButton);
+    assert(pad.nudge.x == 16 && pad.nudge.y == -16);
+    pad.Update(PadRight | PadUp, 2109);
+    assert(pad.nudge.x == 16);
+    pad.Update(PadRight | PadUp, 2110);
+    assert(pad.nudge.x == 32);
+    assert(pad.Update(PadB | PadRight, 2130) == 0 && !pad.moving);
+    assert(pad.Update(PadB | PadRight, 2150) == 0);
+    assert(pad.Update(0, 2160) == 0);
+    assert(pad.Update(PadB | PadRight, 2200) == (PadB | PadRight));
+    constexpr uint64_t base = 0x7210000000ULL;
+    constexpr uint64_t global = 0x7100bd0000ULL;
+    for (const auto address : {base, global}) {
+        if (!VirtualAlloc(reinterpret_cast<void*>(address), 0x10000,
+                          MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) {
+            std::fprintf(stderr, "Unable to reserve synthetic guest memory (%lu)\n", GetLastError());
+            return 1;
+        }
+    }
+    Ctx context{};
+    {
+        Ctx padContext{};
+        padContext.x[29] = base + 0x100;
+        padContext.x[31] = base + 0x200;
+        Put<uint32_t>(base + 0xfc, 0);
+        Put<uint32_t>(base + 0x220, 1);
+        Put<uint64_t>(base + 0x208, PadSticks | otherButton);
+        MonadoDpsController(&padContext);
+        assert(Guest<uint64_t>(base + 0x208) == (PadSticks | otherButton));
+        TakeControllerInput(true, false, GetTickCount64());
+        MonadoDpsController(&padContext);
+        assert(Guest<uint64_t>(base + 0x208) == otherButton);
+        Put<uint64_t>(base + 0x208, 0);
+        MonadoDpsController(&padContext);
+        bool shown = true;
+        for (bool expected : {false, true}) {
+            Put<uint64_t>(base + 0x208, PadSticks);
+            MonadoDpsController(&padContext);
+            Put<uint64_t>(base + 0x208, 0);
+            MonadoDpsController(&padContext);
+            const auto input = TakeControllerInput(true, false, GetTickCount64());
+            assert(input.toggleVisibility && !input.moving);
+            shown = !shown;
+            assert(shown == expected);
+        }
+        TakeControllerInput(false, false, GetTickCount64());
+    }
+    const auto frame = base + 0x4000;
+    context.x[29] = frame;
+    context.x[31] = frame - 0x130;
+    context.x[19] = base;
+    context.x[21] = base + 0xc00;
+    const auto actor = base + 0x1800;
+    const auto target = base + 0x1900;
+    Put(base + 8, base + 0x100);
+    Put(base + 0x100, base + 0x200);
+    Put(base + 0x200 + 0x678, base + 0x1000);
+    Put(base + 0x1000 + 0x1130, base + 0x2300);
+    Put<uint64_t>(0x7100BD34C0ULL, base + 0xb00);
+    Put<int32_t>(base + 0xb00, 3);
+    Put(base + 0x2300 + 24, base + 0x2500);
+    Put<uint32_t>(base + 0x2500 + 0x78, 8);
+    Put<uint32_t>(base + 0x2500 + 0x8c, 0xff);
+    Put(base + 0x2500 + 0x58, base + 0x2600);
+    Put(base + 0x2600 + 48, actor);
+    Put<uint32_t>(base + 0x2600 + 56, 3);
+    Put<uint32_t>(base + 0xc10, 0x303);
+    Put<uint32_t>(actor + 0x30, 2);
+    Put<uint16_t>(actor + 0xaa, 1);
+    Put<uint16_t>(actor + 0xac, 2);
+    Put(frame - 0x10, actor);
+    Put<uint32_t>(frame - 0x08, 2);
+    Put(frame - 0x20, target);
+    Put<uint32_t>(frame - 0x18, 4);
+    context.v[0].s32[0] = 150;
+
+    MonadoDpsDamage(&context, true);
+    context.x[8] = 0x100;
+    context.v[0].s32[0] = 250;
+    MonadoDpsDamage(&context, true);
+    context.v[0].s32[0] = 900;
+    context.x[20] = 1;
+    MonadoDpsDamage(&context, true);
+    context.x[20] = 0;
+    context.v[0].s32[0] = 0;
+    MonadoDpsDamage(&context, true);
+    auto result = Snapshot();
+    assert(result.active && result.actorCount == 1 && result.actors[0].damage == 400);
+    assert(result.actors[0].highestHit == 250 && result.actors[0].hits == 2 && result.actors[0].criticalHits == 1);
+    assert(std::wcscmp(CharacterName(result.actors[0].character), L"Reyn") == 0);
+
+    MonadoDpsBattleResult();
+    result = Snapshot();
+    assert(!result.active && result.ended == result.lastHit && result.actors[0].damage == 400);
+    assert(result.actors[0].highestHit == 250 && result.actors[0].hits == 2 && result.actors[0].criticalHits == 1);
+
+    context.x[31] = frame - 0x3bb0;
+    Put(frame - 0x80, actor);
+    Put<uint32_t>(frame - 0x78, 2);
+    Put(frame - 0x70, target);
+    Put<uint32_t>(frame - 0x68, 4);
+    Put<uint32_t>(frame - 0x50, 0x303);
+    Put<uint16_t>(actor + 0xac, 5);
+    context.v[0].s32[0] = 100;
+    // The raw linked flags also carry unrelated bit 15.
+    context.x[8] = 0x8000;
+    MonadoDpsDamage(&context, false);
+    assert(Snapshot().actors[0].criticalHits == 0);
+    context.v[0].s32[0] = 50;
+    Put<uint32_t>(context.x[31] + 0x34, 0x100);
+    MonadoDpsDamage(&context, false);
+    result = Snapshot();
+    assert(result.active && result.actorCount == 1 && result.actors[0].damage == 150);
+    assert(result.actors[0].highestHit == 100 && result.actors[0].hits == 2 && result.actors[0].criticalHits == 1);
+    assert(std::wcscmp(CharacterName(result.actors[0].character), L"Sharla") == 0);
+
+    meter.participantCount = 1;
+    meter.lastHit = GetTickCount64() - QuietMs;
+    result = Snapshot();
+    assert(!result.active && result.participantCount == 0 && result.actorCount == 1);
+
+    lastDamageWorld.store(0);
+    assert(ReadHudState(true) == HudState::Waiting);
+    MonadoDpsObserveWorld(base + 0x1000);
+    const auto flags = base + 0x1000 + 0x210;
+    assert(ReadHudState(true) == HudState::Waiting);
+    lastDamageWorld.store(base + 0x1000);
+    assert(ReadHudState(true) == HudState::Gameplay);
+    lastDamageWorld.store(0);
+    Put(base + 0x2500 + 0xc0, base + 0x2700);
+    Put(base + 0x2700 + 0x10, actor);
+    assert(ReadHudState(true) == HudState::Gameplay);
+
+    Put<uint64_t>(flags, 1ULL << 35);
+    assert(ReadHudState(true) == HudState::Menu);
+    assert(ReadHudState(false) == HudState::Menu);
+    Put<uint64_t>(flags, 0);
+    const auto inputFlags = base + 0x1000 + 0x204;
+    for (unsigned bit : {3, 4, 5, 23}) {
+        Put<uint32_t>(inputFlags, 1U << bit);
+        assert(ReadHudState(true) == HudState::Gameplay);
+    }
+    Put<uint32_t>(inputFlags, 0);
+
+    for (unsigned bit : {17, 18, 23, 25}) {
+        Put<uint64_t>(flags, 1ULL << bit);
+        assert(ReadHudState(true) == HudState::Event);
+        assert(ReadHudState(false) == HudState::Gameplay);
+    }
+    Put<uint64_t>(flags, 1ULL << 19);
+    assert(ReadHudState(true) == HudState::Gameplay);
+
+    Put<uint64_t>(0x7100bd34a0ULL, base + 0xb08);
+    Put<int32_t>(base + 0xb08, 4);
+    Put(base + 0x2300 + 32, base + 0x5000);
+    const auto runner = base + 0x6000;
+    Put(base + 0x5000 + 0x60, runner);
+    Put<int32_t>(runner + 0x250, 1);
+    Put(runner + 0x70, runner + 0x70);
+    Put(runner + 0x50, base + 0x7008);
+    Put(base + 0x7008, runner + 0x50);
+    Put(base + 0x7000, base + 0x7100);
+    Put(base + 0x7110, 0x71005c4df0ULL);
+    assert(ReadHudState(true) == HudState::Gameplay);
+    Put(runner + 0x70, base + 0x7008);
+    Put(base + 0x7008, runner + 0x70);
+    for (auto getter : {0x71005c4df0ULL, 0x71005b9220ULL, 0x71005b8710ULL}) {
+        Put(base + 0x7110, getter);
+        assert(ReadHudState(true) == HudState::Waiting);
+    }
+    Put(base + 0x7110, 0x71005b3cc0ULL);
+    assert(ReadHudState(true) == HudState::Menu);
+    Put(runner + 0x88, base + 0x7000);
+    assert(ReadHudState(true) == HudState::Gameplay);
+    Put(runner + 0x70, runner + 0x70);
+    assert(ReadHudState(true) == HudState::Gameplay);
+    assert(Snapshot().actors[0].damage == 150);
+    std::puts("PASS: controller chords, input filtering, move repeat, panel placement, visibility, and damage stats");
+}

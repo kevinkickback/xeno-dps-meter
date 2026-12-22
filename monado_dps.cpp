@@ -1,0 +1,1161 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Monado Next 0.1.7 / XC:DE Switch 2 Edition 2.0.0 DPS prototype.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <nxrecomp/ctx.h>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cwchar>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <string>
+#include <string_view>
+
+namespace {
+constexpr unsigned MaxActors = 8;
+constexpr unsigned MaxParticipants = 64;
+// The damage HUD copies result bit 8 into its critical-animation flag.
+constexpr uint32_t CriticalHitFlag = 1u << 8;
+constexpr ULONGLONG QuietMs = 4500;
+constexpr int PanelWidth = 416;
+// Existing X settings are left offsets for the original 328-pixel panel.
+constexpr int SavedPositionWidth = 328;
+constexpr int PanelCornerDiameter = 22;
+constexpr LONG DefaultX = -2;
+constexpr LONG DefaultY = -1;
+wchar_t settingsFile[MAX_PATH]{};
+
+struct Participant {
+    uint32_t recipient;
+    uint32_t entity;
+    bool operator==(const Participant&) const = default;
+};
+
+struct Actor {
+    uint64_t identity;
+    uint64_t damage;
+    uint16_t character;
+    uint32_t highestHit;
+    uint64_t hits;
+    uint64_t criticalHits;
+};
+
+struct Meter {
+    ULONGLONG started;
+    ULONGLONG ended;
+    ULONGLONG lastHit;
+    bool active;
+    std::array<Participant, MaxParticipants> participants;
+    unsigned participantCount;
+    std::array<Actor, MaxActors> actors;
+    unsigned actorCount;
+};
+
+SRWLOCK lock = SRWLOCK_INIT;
+Meter meter{};
+bool trace = false;
+HWND gameWindow = nullptr;
+POINT panelPosition{DefaultX, DefaultY};
+bool unlocked = false;
+bool compact = false;
+constexpr std::wstring_view DpsPackage = L"Party DPS";
+constexpr std::string_view DpsToggle = "Party DPS\tShow Party DPS";
+std::filesystem::path profileMods;
+std::atomic<bool> recording{false};
+std::atomic<uint64_t> observedWorld{0};
+std::atomic<uint64_t> lastDamageWorld{0};
+bool standalone = false;
+
+std::wstring Environment(const wchar_t* key) {
+    const auto size = GetEnvironmentVariableW(key, nullptr, 0);
+    if (!size) return {};
+    std::wstring value(size, L'\0');
+    const auto written = GetEnvironmentVariableW(key, value.data(), size);
+    if (!written || written >= size) return {};
+    value.resize(written);
+    return value;
+}
+
+bool HasLine(const std::filesystem::path& file, std::string_view wanted) {
+    std::ifstream input(file, std::ios::binary);
+    std::string line;
+    bool first = true;
+    while (std::getline(input, line)) {
+        if (first && line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
+        first = false;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == wanted) return true;
+    }
+    return false;
+}
+
+bool ProfileEnabled() {
+    if (standalone) return true;
+    if (profileMods.empty()) return false;
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(profileMods / DpsPackage / L"cheats/BB7B2F62784F5FAA.txt", error))
+        return false;
+    if (HasLine(profileMods / L".disabled.txt", "Party DPS")) return false;
+    return HasLine(profileMods / L".cheats_enabled.tsv", DpsToggle);
+}
+
+void SetRecording(bool enabled) {
+    if (enabled == recording.load(std::memory_order_relaxed)) return;
+    AcquireSRWLockExclusive(&lock);
+    meter = {};
+    observedWorld.store(0, std::memory_order_relaxed);
+    lastDamageWorld.store(0, std::memory_order_relaxed);
+    recording.store(enabled, std::memory_order_relaxed);
+    ReleaseSRWLockExclusive(&lock);
+}
+
+constexpr WPARAM ToggleHotkey = 1;
+constexpr WPARAM MoveHotkey = 2;
+constexpr WPARAM FirstArrowHotkey = 3;
+
+// Nintendo Npad button bits, after the runtime applies controller mappings.
+constexpr uint64_t PadB = 1ULL << 1;
+constexpr uint64_t PadSticks = (1ULL << 4) | (1ULL << 5);
+constexpr uint64_t PadLeft = 1ULL << 12;
+constexpr uint64_t PadUp = 1ULL << 13;
+constexpr uint64_t PadRight = 1ULL << 14;
+constexpr uint64_t PadDown = 1ULL << 15;
+constexpr uint64_t PadDirections = PadLeft | PadUp | PadRight | PadDown;
+constexpr ULONGLONG PadHoldMs = 650;
+
+struct ControllerShortcuts {
+    bool moving = false;
+    bool chord = false;
+    bool handledChord = false;
+    bool toggleVisibility = false;
+    ULONGLONG pressedAt = 0;
+    ULONGLONG nextStep = 0;
+    uint64_t directions = 0;
+    uint64_t consumed = 0;
+    POINT nudge{};
+
+    uint64_t Update(uint64_t buttons, ULONGLONG now) {
+        consumed &= buttons;
+        const bool both = (buttons & PadSticks) == PadSticks;
+        if (both && !chord) {
+            chord = true;
+            handledChord = false;
+            pressedAt = now;
+        }
+        if (chord && !handledChord && now - pressedAt >= PadHoldMs && both) {
+            moving = !moving;
+            handledChord = true;
+        }
+        if (chord && !both && !handledChord) {
+            toggleVisibility |= !moving;
+            handledChord = true;
+        }
+        if (chord) {
+            consumed |= buttons & PadSticks;
+            if (!(buttons & PadSticks)) chord = false;
+        }
+        const uint64_t direction = moving ? buttons & PadDirections : 0;
+        consumed |= direction;
+        if (moving && (buttons & PadB)) {
+            consumed |= PadB;
+            moving = false;
+        }
+        if (moving && direction && (direction != directions || now >= nextStep)) {
+            nudge.x += 16 * (static_cast<int>(!!(direction & PadRight)) - !!(direction & PadLeft));
+            nudge.y += 16 * (static_cast<int>(!!(direction & PadDown)) - !!(direction & PadUp));
+            nextStep = now + (direction == directions ? 100 : 240);
+        }
+        directions = direction;
+        return buttons & ~consumed;
+    }
+};
+
+SRWLOCK controllerLock = SRWLOCK_INIT;
+ControllerShortcuts controller;
+std::atomic<bool> controllerAllowed{false};
+constexpr uint32_t NoController = UINT32_MAX;
+uint32_t controllerId = NoController;
+ULONGLONG lastControllerSample = 0;
+
+struct ControllerInput {
+    POINT nudge;
+    bool toggleVisibility;
+    bool moving;
+};
+
+ControllerInput TakeControllerInput(bool allowed, bool cancel, ULONGLONG now) {
+    AcquireSRWLockExclusive(&controllerLock);
+    controllerAllowed.store(allowed, std::memory_order_relaxed);
+    if (!allowed || (controllerId != NoController && now > lastControllerSample + 750)) {
+        controller = {};
+        controllerId = NoController;
+    } else if (cancel) {
+        controller.moving = false;
+        controller.handledChord = true;
+    }
+    const ControllerInput result{controller.nudge, controller.toggleVisibility, controller.moving};
+    controller.nudge = {};
+    controller.toggleVisibility = false;
+    ReleaseSRWLockExclusive(&controllerLock);
+    return result;
+}
+
+void Trace(const char* type, uint64_t first = 0, uint64_t second = 0, uint64_t value = 0) {
+    if (!trace) return;
+    if (auto* log = std::fopen("monado-dps-trace.tsv", "a")) {
+        std::fprintf(log, "%llu\t%s\t%llx\t%llx\t%llu\n",
+            static_cast<unsigned long long>(GetTickCount64()), type,
+            static_cast<unsigned long long>(first), static_cast<unsigned long long>(second),
+            static_cast<unsigned long long>(value));
+        std::fclose(log);
+    }
+}
+
+void Status(const char* event, const char* detail) {
+    if (standalone) return;
+    if (auto* log = std::fopen("monado-dps-status.tsv", "a")) {
+        std::fprintf(log, "%llu\t%s\t%s\n", static_cast<unsigned long long>(GetTickCount64()), event, detail);
+        std::fclose(log);
+    }
+}
+
+void Start(ULONGLONG now) {
+    meter.started = now;
+    meter.ended = 0;
+    meter.lastHit = now;
+    meter.active = true;
+    meter.actorCount = 0;
+    meter.actors = {};
+    Trace("start");
+}
+
+void Finish(ULONGLONG now) {
+    if (!meter.active) return;
+    meter.ended = now;
+    meter.active = false;
+    Trace("end", 0, 0, meter.actorCount);
+}
+
+template<typename T>
+T Guest(uint64_t address) {
+    // Read only address ranges mapped into the current process by the runtime.
+    if (address < 0x2000000000ULL || address > 0x8000000000ULL - sizeof(T)) return {};
+    MEMORY_BASIC_INFORMATION region{};
+    if (!VirtualQuery(reinterpret_cast<void*>(address), &region, sizeof(region)) ||
+        region.State != MEM_COMMIT || (region.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return {};
+    const uint64_t base = reinterpret_cast<uint64_t>(region.BaseAddress);
+    if (address - base > region.RegionSize || region.RegionSize - (address - base) < sizeof(T)) return {};
+    T result{};
+    SIZE_T read = 0;
+    if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(address), &result, sizeof(result), &read)) return {};
+    return result;
+}
+
+uint64_t WorldFromManager(uint64_t manager) {
+    return Guest<uint64_t>(Guest<uint64_t>(manager) + 0x678);
+}
+
+uint64_t WorldModule(uint64_t world, uint64_t indexSlot) {
+    const auto tables = Guest<uint64_t>(world + 0x1130);
+    const auto index = Guest<int32_t>(Guest<uint64_t>(indexSlot));
+    if (!tables || index < 0 || index > 1024) return 0;
+    return Guest<uint64_t>(tables + 8 * index);
+}
+
+uint16_t CharacterRow(Ctx* context, bool direct) {
+    // 4FF460 uses 61CB70 / 51FC30 to resolve the handle. The party-record
+    // constructor at 4E45C0 writes its BTL_pclist row at +0xAC.
+    const auto frame = context->x[29];
+    const auto handle = direct
+        ? Guest<uint32_t>(context->x[21] + 0x10)
+        : Guest<uint32_t>(frame - 0x50);
+    const auto manager = Guest<uint64_t>(context->x[19] + 8);
+    if (!handle) return 0;
+    const auto table = WorldModule(WorldFromManager(manager), 0x7100BD34C0ULL);
+    const auto slots = Guest<uint32_t>(table + 0x78);
+    if (!slots || slots > 65536) return 0;
+    const auto key = handle & Guest<uint32_t>(table + 0x8c);
+    const auto entry = Guest<uint64_t>(table + 0x58) + 16ULL * (key % slots);
+    const auto actor = Guest<uint64_t>(entry);
+    if (!actor || Guest<uint32_t>(entry + 8) != key || Guest<uint32_t>(actor + 0x30) != 2) return 0;
+    return Guest<uint16_t>(actor + 0xac);
+}
+
+bool HasActiveParty(uint64_t world) {
+    const auto roster = WorldModule(world, 0x7100BD34C0ULL);
+    if (!roster) return false;
+    // 51CDC8/5142E0 link each record into its class list. Use the playable
+    // party class and its alternate class from the same constructor.
+    for (uint32_t actorClass : {2U, 13U}) {
+        const auto sentinel = roster + 0x90 + actorClass * 0x18;
+        const auto node = Guest<uint64_t>(sentinel);
+        if (node && node != sentinel) {
+            const auto actor = Guest<uint64_t>(node + 0x10);
+            if (actor && Guest<uint32_t>(actor + 0x30) == actorClass) return true;
+        }
+    }
+    return false;
+}
+
+enum class HudState { Waiting, Gameplay, Menu, Event };
+
+HudState ScreenSequence(uint64_t world) {
+    // Follow the live sequence lists used by 5B4890/5C2080. Compare their
+    // native name getters without executing guest code on the overlay thread.
+    const auto manager = WorldModule(world, 0x7100BD34A0ULL);
+    auto state = HudState::Gameplay;
+    for (const auto runner : {Guest<uint64_t>(manager + 0x58), Guest<uint64_t>(manager + 0x60)}) {
+        if (!runner) continue;
+        const auto depth = Guest<int32_t>(runner + 0x250);
+        if (depth < 0 || depth >= 16) continue;
+        const auto head = runner + 0x50 + depth * 0x20;
+        const auto pending = Guest<uint64_t>(head + 0x18);
+        auto link = Guest<uint64_t>(head);
+        // Only the current layer can obscure gameplay. Lower layers can
+        // retain title or loading sequences while the player is in the field.
+        for (unsigned count = 0; link && link != head && count < 64; ++count) {
+            if (link - 8 != pending) {
+                const auto vtable = Guest<uint64_t>(link - 8);
+                const auto nameGetter = Guest<uint64_t>(vtable + 0x10);
+                if (nameGetter == 0x71005C4DF0ULL || // SeqTitle
+                    nameGetter == 0x71005B9220ULL || // SeqRebootMenu
+                    nameGetter == 0x71005B8710ULL)   // SeqMapJump
+                    return HudState::Waiting;
+                if (nameGetter == 0x71005B3CC0ULL) state = HudState::Menu; // SeqFullScreenMenu
+            }
+            link = Guest<uint64_t>(link);
+        }
+    }
+    return state;
+}
+
+HudState ReadHudState(bool hideDuringEvents, const char** detail = nullptr) {
+    const auto report = [detail](HudState state, const char* reason) {
+        if (detail) *detail = reason;
+        return state;
+    };
+    // The lifted accessor publishes the world it actually reads from the
+    // active game context. Damage dispatch also supplies a verified world.
+    const auto currentWorld = observedWorld.load(std::memory_order_relaxed);
+    const auto damageWorld = lastDamageWorld.load(std::memory_order_relaxed);
+    const auto world = currentWorld ? currentWorld : damageWorld;
+    if (!world) return report(HudState::Waiting, "no-world");
+    const auto flags = Guest<uint64_t>(world + 0x210);
+    // The field HUD and BGM both test FullscreenMenu at bit 35.
+    constexpr uint64_t fullscreenMenu = 1ULL << 35;
+    // isEvent, realtime-event, and talk-event predicates.
+    constexpr uint64_t eventFlags = (1ULL << 17) | (1ULL << 18) | (1ULL << 23) | (1ULL << 25);
+    const auto sequence = ScreenSequence(world);
+    if (sequence == HudState::Waiting) return report(sequence, "title-or-loading");
+    if (!HasActiveParty(world) && damageWorld != world)
+        return report(HudState::Waiting, "no-party");
+    if ((flags & fullscreenMenu) || sequence == HudState::Menu) return report(HudState::Menu, "fullscreen-menu");
+    if (hideDuringEvents && (flags & eventFlags)) return report(HudState::Event, "scripted-event");
+    return report(HudState::Gameplay, "gameplay");
+}
+
+const wchar_t* CharacterName(uint16_t row) {
+    switch (row) {
+    case 1: return L"Shulk";
+    case 2: return L"Reyn";
+    case 3: case 8: return L"Fiora";
+    case 4: case 12: case 13: return L"Dunban";
+    case 5: return L"Sharla";
+    case 6: return L"Riki";
+    case 7: return L"Melia";
+    case 9: return L"Dickson";
+    case 10: return L"Mumkhar";
+    case 11: return L"Alvis";
+    case 14: return L"Kino";
+    case 15: return L"Nene";
+    case 16: return L"Wunwun";
+    case 17: return L"Tutu";
+    case 18: return L"Drydry";
+    case 19: return L"Fofora";
+    case 20: return L"Faifa";
+    case 21: return L"Hekasa";
+    case 22: return L"Setset";
+    case 23: return L"Tei-Tei";
+    case 24: return L"Nonona";
+    case 25: return L"Dekadeka";
+    case 26: return L"Evelen";
+    case 27: return L"Tentoo";
+    default: return nullptr;
+    }
+}
+
+void SavePosition() {
+    if (!settingsFile[0]) return;
+    wchar_t number[16]{};
+    swprintf(number, 16, L"%ld", panelPosition.x);
+    WritePrivateProfileStringW(L"Overlay", L"X", number, settingsFile);
+    swprintf(number, 16, L"%ld", panelPosition.y);
+    WritePrivateProfileStringW(L"Overlay", L"Y", number, settingsFile);
+}
+
+BOOL CALLBACK FindGameWindow(HWND hwnd, LPARAM argument) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER)) return TRUE;
+    RECT area{};
+    GetClientRect(hwnd, &area);
+    if (area.right < 320 || area.bottom < 240) return TRUE;
+    *reinterpret_cast<HWND*>(argument) = hwnd;
+    return FALSE;
+}
+
+Meter Snapshot() {
+    AcquireSRWLockExclusive(&lock);
+    const auto now = GetTickCount64();
+    if (meter.active && now - meter.lastHit >= QuietMs) {
+        meter.participantCount = 0;
+        Finish(meter.lastHit);
+    }
+    const Meter snapshot = meter;
+    ReleaseSRWLockExclusive(&lock);
+    return snapshot;
+}
+
+void DrawTextLine(HDC dc, const wchar_t* value, RECT rect, UINT flags, COLORREF color) {
+    SetTextColor(dc, color);
+    DrawTextW(dc, value, -1, &rect, flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+}
+
+enum class Glyph {
+    Blade, Shield, Daggers, Katana, Sight, Paw, Spark, Rifle, Claws, Key, Cross, Tower,
+    Leaf, Note, Drop, Flower, Flame, Mountain, Eye, Feather, Moon, Hammer, Sun, Compass, Unknown,
+};
+
+struct ActorStyle {
+    COLORREF color;
+    Glyph glyph;
+};
+
+ActorStyle StyleFor(uint16_t character) {
+    switch (character) {
+    case 1: return {RGB(97, 207, 247), Glyph::Blade};
+    case 2: return {RGB(241, 169, 93), Glyph::Shield};
+    case 3: case 8: return {RGB(229, 131, 176), Glyph::Daggers};
+    case 4: case 12: case 13: return {RGB(240, 128, 110), Glyph::Katana};
+    case 5: return {RGB(121, 213, 166), Glyph::Sight};
+    case 6: return {RGB(224, 199, 104), Glyph::Paw};
+    case 7: return {RGB(178, 151, 248), Glyph::Spark};
+    case 9: return {RGB(187, 146, 107), Glyph::Rifle};
+    case 10: return {RGB(226, 91, 112), Glyph::Claws};
+    case 11: return {RGB(229, 224, 196), Glyph::Key};
+    case 14: return {RGB(164, 214, 95), Glyph::Cross};
+    case 15: return {RGB(100, 158, 235), Glyph::Tower};
+    case 16: return {RGB(92, 173, 123), Glyph::Leaf};
+    case 17: return {RGB(199, 145, 223), Glyph::Note};
+    case 18: return {RGB(105, 197, 200), Glyph::Drop};
+    case 19: return {RGB(251, 170, 207), Glyph::Flower};
+    case 20: return {RGB(237, 110, 64), Glyph::Flame};
+    case 21: return {RGB(171, 175, 136), Glyph::Mountain};
+    case 22: return {RGB(67, 201, 159), Glyph::Eye};
+    case 23: return {RGB(141, 182, 250), Glyph::Feather};
+    case 24: return {RGB(153, 132, 209), Glyph::Moon};
+    case 25: return {RGB(207, 157, 147), Glyph::Hammer};
+    case 26: return {RGB(255, 222, 134), Glyph::Sun};
+    case 27: return {RGB(218, 113, 214), Glyph::Compass};
+    default: return {RGB(146, 181, 205), Glyph::Unknown};
+    }
+}
+
+void Fill(HDC dc, RECT area, COLORREF color) {
+    SetDCBrushColor(dc, color);
+    FillRect(dc, &area, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+}
+
+COLORREF Blend(COLORREF base, COLORREF tint, int percent) {
+    const auto mix = [percent](int from, int to) { return from + (to - from) * percent / 100; };
+    return RGB(mix(GetRValue(base), GetRValue(tint)), mix(GetGValue(base), GetGValue(tint)),
+        mix(GetBValue(base), GetBValue(tint)));
+}
+
+void DrawGlyph(HDC dc, int x, int y, ActorStyle style) {
+    const auto pen = CreatePen(PS_SOLID, 2, style.color);
+    const auto oldPen = SelectObject(dc, pen);
+    const auto oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    const auto stroke = [dc, x, y](int x0, int y0, int x1, int y1) {
+        MoveToEx(dc, x + x0, y + y0, nullptr);
+        LineTo(dc, x + x1, y + y1);
+    };
+    const auto path = [dc, x, y](std::initializer_list<POINT> points) {
+        const auto start = points.begin();
+        MoveToEx(dc, x + start->x, y + start->y, nullptr);
+        for (auto point = start + 1; point != points.end(); ++point) LineTo(dc, x + point->x, y + point->y);
+    };
+    const auto oval = [dc, x, y](int left, int top, int right, int bottom) {
+        Ellipse(dc, x + left, y + top, x + right, y + bottom);
+    };
+    switch (style.glyph) {
+    case Glyph::Blade:
+        stroke(5, 17, 17, 5);
+        stroke(6, 11, 11, 16);
+        stroke(12, 5, 17, 5);
+        stroke(17, 5, 17, 10);
+        break;
+    case Glyph::Shield: {
+        const POINT shield[]{{x + 11, y + 5}, {x + 17, y + 7}, {x + 16, y + 13},
+            {x + 11, y + 18}, {x + 6, y + 13}, {x + 5, y + 7}};
+        Polygon(dc, shield, static_cast<int>(std::size(shield)));
+        break;
+    }
+    case Glyph::Daggers:
+        path({{4, 13}, {10, 7}, {11, 3}, {7, 5}, {6, 10}});
+        path({{10, 19}, {16, 13}, {18, 7}, {14, 9}, {11, 15}});
+        stroke(3, 9, 8, 14);
+        stroke(9, 15, 14, 20);
+        break;
+    case Glyph::Katana:
+        path({{4, 18}, {10, 14}, {15, 9}, {17, 4}, {13, 6}, {9, 10}, {8, 13}});
+        stroke(6, 11, 10, 16);
+        break;
+    case Glyph::Sight:
+        Ellipse(dc, x + 6, y + 6, x + 17, y + 17);
+        stroke(4, 11, 9, 11);
+        stroke(14, 11, 19, 11);
+        stroke(11, 4, 11, 9);
+        stroke(11, 14, 11, 19);
+        break;
+    case Glyph::Spark: {
+        const POINT spark[]{{x + 11, y + 4}, {x + 13, y + 9}, {x + 18, y + 11},
+            {x + 13, y + 13}, {x + 11, y + 18}, {x + 9, y + 13}, {x + 4, y + 11}, {x + 9, y + 9}};
+        Polygon(dc, spark, static_cast<int>(std::size(spark)));
+        break;
+    }
+    case Glyph::Paw:
+        Ellipse(dc, x + 8, y + 11, x + 16, y + 18);
+        stroke(6, 8, 6, 10);
+        stroke(11, 5, 11, 8);
+        stroke(16, 7, 16, 10);
+        break;
+    case Glyph::Rifle:
+        path({{3, 14}, {5, 9}, {13, 9}, {13, 7}, {20, 7}, {20, 10}, {14, 10}, {11, 13}, {7, 12}, {5, 16}, {3, 14}});
+        stroke(10, 12, 10, 16);
+        break;
+    case Glyph::Claws:
+        path({{6, 5}, {4, 11}, {6, 16}});
+        path({{11, 4}, {9, 11}, {11, 18}});
+        path({{16, 5}, {14, 11}, {16, 16}});
+        break;
+    case Glyph::Key:
+        oval(4, 4, 12, 12);
+        path({{10, 10}, {17, 17}, {19, 15}});
+        stroke(14, 14, 16, 12);
+        break;
+    case Glyph::Cross:
+        path({{9, 4}, {14, 4}, {14, 9}, {19, 9}, {19, 14}, {14, 14}, {14, 19},
+              {9, 19}, {9, 14}, {4, 14}, {4, 9}, {9, 9}, {9, 4}});
+        break;
+    case Glyph::Tower:
+        path({{5, 18}, {5, 5}, {8, 5}, {8, 8}, {11, 8}, {11, 5}, {14, 5}, {14, 8},
+              {17, 8}, {17, 5}, {20, 5}, {20, 18}, {5, 18}});
+        stroke(12, 13, 12, 18);
+        break;
+    case Glyph::Leaf:
+        path({{5, 15}, {5, 10}, {9, 6}, {18, 4}, {17, 12}, {13, 17}, {8, 17}, {5, 15}});
+        stroke(4, 19, 13, 10);
+        break;
+    case Glyph::Note:
+        path({{10, 14}, {10, 4}, {17, 7}, {17, 10}, {10, 7}});
+        oval(4, 13, 11, 18);
+        break;
+    case Glyph::Drop:
+        path({{11, 3}, {5, 11}, {5, 15}, {8, 18}, {14, 18}, {17, 15}, {17, 11}, {11, 3}});
+        path({{8, 13}, {9, 15}, {11, 16}});
+        break;
+    case Glyph::Flower:
+        oval(8, 3, 14, 10);
+        oval(13, 8, 20, 14);
+        oval(8, 13, 14, 20);
+        oval(2, 8, 9, 14);
+        oval(9, 9, 14, 14);
+        break;
+    case Glyph::Flame:
+        path({{11, 3}, {13, 8}, {15, 10}, {17, 7}, {19, 13}, {17, 17}, {13, 19},
+              {8, 18}, {5, 15}, {5, 11}, {8, 8}, {8, 13}, {11, 9}, {11, 3}});
+        break;
+    case Glyph::Mountain:
+        path({{3, 18}, {10, 5}, {13, 11}, {16, 8}, {21, 18}, {3, 18}});
+        path({{7, 11}, {10, 13}, {13, 11}});
+        break;
+    case Glyph::Eye:
+        path({{3, 11}, {7, 7}, {11, 6}, {16, 7}, {20, 11}, {16, 15}, {11, 16}, {7, 15}, {3, 11}});
+        oval(9, 9, 14, 14);
+        break;
+    case Glyph::Feather:
+        path({{4, 19}, {7, 16}, {7, 10}, {12, 5}, {19, 4}, {18, 10}, {13, 15}, {7, 16}});
+        stroke(7, 16, 15, 8);
+        stroke(12, 12, 16, 12);
+        break;
+    case Glyph::Moon:
+        path({{14, 4}, {9, 4}, {5, 7}, {4, 12}, {6, 16}, {10, 19}, {15, 18}, {18, 15},
+              {14, 15}, {10, 12}, {10, 8}, {14, 4}});
+        break;
+    case Glyph::Hammer:
+        path({{8, 6}, {11, 3}, {19, 10}, {16, 14}, {8, 6}});
+        path({{12, 10}, {5, 17}, {7, 19}, {14, 12}});
+        break;
+    case Glyph::Sun:
+        oval(7, 7, 16, 16);
+        stroke(11, 2, 11, 5);
+        stroke(11, 18, 11, 21);
+        stroke(2, 11, 5, 11);
+        stroke(18, 11, 21, 11);
+        break;
+    case Glyph::Compass:
+        path({{5, 18}, {9, 5}, {19, 16}, {12, 14}, {5, 18}});
+        stroke(9, 6, 12, 14);
+        break;
+    case Glyph::Unknown:
+        oval(5, 5, 18, 18);
+        stroke(11, 10, 11, 13);
+        break;
+    }
+    SelectObject(dc, oldBrush);
+    SelectObject(dc, oldPen);
+    DeleteObject(pen);
+}
+
+constexpr int HeaderHeight = 33;
+constexpr int RowTop = 55;
+constexpr int FooterHeight = 24;
+
+int RowPitch(bool dense) { return dense ? 27 : 32; }
+
+int PanelHeight(unsigned actors, bool dense, bool moving) {
+    return (actors ? RowTop + RowPitch(dense) * static_cast<int>(actors) + 6 : 64)
+        + (moving ? FooterHeight : 0);
+}
+
+POINT PanelOffset(POINT saved, RECT client, int height) {
+    const auto limitX = (std::max)(0L, client.right - PanelWidth);
+    const auto limitY = (std::max)(0L, client.bottom - height);
+    const auto defaultGap = MulDiv(358, client.bottom, 1440);
+    const auto top = static_cast<LONG>(MulDiv(40, client.bottom, 1440));
+    const auto right = saved.x == DefaultX ? defaultGap : 16;
+    return {
+        std::clamp(saved.x < 0 ? limitX - right : saved.x - (PanelWidth - SavedPositionWidth), 0L, limitX),
+        std::clamp(saved.y < 0 ? top : saved.y, 0L, limitY),
+    };
+}
+
+struct BarAnimation {
+    ULONGLONG encounter = 0;
+    ULONGLONG paintedAt = 0;
+    std::array<double, MaxActors> widths{};
+    bool moving = false;
+};
+
+std::array<unsigned, MaxActors> UpdateBars(const Meter& data, BarAnimation& bars, ULONGLONG now) {
+    std::array<unsigned, MaxActors> order{};
+    for (unsigned i = 0; i < data.actorCount; ++i) order[i] = i;
+    std::sort(order.begin(), order.begin() + data.actorCount, [&](unsigned a, unsigned b) {
+        const auto left = data.actors[a].damage;
+        const auto right = data.actors[b].damage;
+        return left == right ? a < b : left > right;
+    });
+    if (bars.encounter != data.started) {
+        bars.widths = {};
+        bars.encounter = data.started;
+    }
+    unsigned long long dt = bars.paintedAt ? now - bars.paintedAt : 32;
+    const double step = 1.0 - std::exp(-static_cast<double>(dt) / 95.0);
+    bars.paintedAt = now;
+    bars.moving = false;
+    const auto leader = data.actors[order[0]].damage;
+    for (unsigned i = 0; i < data.actorCount; ++i) {
+        const double target = leader ? static_cast<double>(data.actors[i].damage) / leader : 0;
+        auto& width = bars.widths[i];
+        width += (target - width) * step;
+        if (std::abs(width - target) < 0.002) width = target;
+        else bars.moving = true;
+    }
+    return order;
+}
+
+BarAnimation barAnimation;
+Meter displayedMeter;
+
+void FormatAmount(wchar_t (&buffer)[32], double amount, bool perSecond) {
+    constexpr double scales[]{1e3, 1e6, 1e9, 1e12, 1e15, 1e18};
+    constexpr wchar_t labels[]{L'K', L'M', L'B', L'T', L'Q', L'E'};
+    if (amount >= (perSecond ? 999.95 : 10000.0)) {
+        unsigned unit = 0;
+        while (unit + 1 < std::size(scales) && amount >= scales[unit + 1] * 0.99995) ++unit;
+        swprintf(buffer, std::size(buffer), L"%.1f%lc", amount / scales[unit], labels[unit]);
+    } else {
+        swprintf(buffer, std::size(buffer), perSecond ? L"%.1f" : L"%.0f", amount);
+    }
+}
+
+void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLONG now,
+               bool dense, bool unlockedPanel) {
+    constexpr auto light = RGB(243, 239, 230);
+    constexpr auto damageText = RGB(219, 219, 216);
+    constexpr auto dpsText = RGB(255, 248, 233);
+    constexpr auto muted = RGB(187, 171, 150);
+    constexpr auto quiet = RGB(172, 155, 136);
+    constexpr auto accent = RGB(238, 222, 198);
+    constexpr auto gold = RGB(249, 205, 119);
+    constexpr auto track = RGB(76, 63, 54);
+    const int clip = SaveDC(dc);
+    const auto shape = CreateRoundRectRgn(0, 0, area.right, area.bottom,
+        PanelCornerDiameter, PanelCornerDiameter);
+    if (shape && clip) SelectClipRgn(dc, shape);
+    Fill(dc, area, RGB(48, 40, 34));
+    for (int y = 0; y < HeaderHeight; ++y) {
+        const auto shade = Blend(RGB(89, 73, 58), RGB(58, 47, 40), 100 * y / HeaderHeight);
+        Fill(dc, {0, y, area.right, y + 1}, shade);
+    }
+    Fill(dc, {0, HeaderHeight - 1, area.right, HeaderHeight}, RGB(95, 79, 65));
+    const auto border = CreateSolidBrush(unlockedPanel ? gold : RGB(143, 124, 102));
+    if (shape) {
+        FrameRgn(dc, shape, border, 1, 1);
+        DeleteObject(shape);
+    } else {
+        FrameRect(dc, &area, border);
+    }
+    DeleteObject(border);
+
+    const auto font = CreateFontW(-15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    const auto caption = CreateFontW(-12, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    const auto oldFont = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    const auto order = UpdateBars(data, bars, now);
+    const int right = area.right - 12;
+    const int titleLeft = 13;
+    const int dpsRight = right - 205;
+    const int critRight = right - 141;
+    const int highestRight = right - 56;
+    const auto drawColumn = [&](int columnRight, const wchar_t* text, int top, int bottom, COLORREF color) {
+        DrawTextLine(dc, text, {columnRight - 72, top, columnRight, bottom}, DT_RIGHT, color);
+    };
+    DrawTextLine(dc, L"Party DPS", {titleLeft, 0, 140, HeaderHeight}, DT_LEFT, accent);
+    const auto stop = data.active ? data.lastHit : data.ended;
+    const double elapsed = data.started && stop >= data.started
+        ? (std::max)(1.0, (stop - data.started) / 1000.0) : 1.0;
+    wchar_t value[32];
+    if (data.started) {
+        swprintf(value, std::size(value), data.active ? L"Combat  %.1fs" : L"Last fight  %.1fs", elapsed);
+        SelectObject(dc, caption);
+        DrawTextLine(dc, value, {140, 0, right, HeaderHeight}, DT_RIGHT, data.active ? accent : quiet);
+    }
+    SelectObject(dc, caption);
+    if (!data.actorCount) {
+        const auto waiting = data.active ? L"Waiting for first hit" : L"Waiting for combat";
+        DrawTextLine(dc, waiting, {titleLeft, HeaderHeight, right, 62}, DT_LEFT, muted);
+    } else {
+        drawColumn(dpsRight, L"DPS", HeaderHeight, RowTop - 2, muted);
+        drawColumn(critRight, L"Crit %", HeaderHeight, RowTop - 2, muted);
+        drawColumn(highestRight, L"Highest hit", HeaderHeight, RowTop - 2, muted);
+        drawColumn(right, L"Total", HeaderHeight, RowTop - 2, muted);
+        SelectObject(dc, font);
+        for (unsigned rank = 0; rank < data.actorCount; ++rank) {
+            const unsigned slot = order[rank];
+            const auto& actor = data.actors[slot];
+            const auto style = StyleFor(actor.character);
+            const int top = RowTop + static_cast<int>(rank) * RowPitch(dense);
+            const int bottom = top + RowPitch(dense) - 4;
+            const int trackStart = 42;
+            const int trackEnd = right + 4;
+            const int fillEnd = trackStart + static_cast<int>(
+                std::round((trackEnd - trackStart) * bars.widths[slot]));
+            Fill(dc, {trackStart, bottom - 3, trackEnd, bottom}, track);
+            if (fillEnd > trackStart) {
+                Fill(dc, {trackStart, bottom - 3, fillEnd, bottom}, Blend(track, style.color, 82));
+                Fill(dc, {trackStart, bottom - 3, fillEnd, bottom - 2}, Blend(style.color, light, 30));
+            }
+            DrawGlyph(dc, 13, top + (bottom - top - 25) / 2, style);
+            const auto name = CharacterName(actor.character);
+            swprintf(value, std::size(value), L"Member %u", slot + 1);
+            DrawTextLine(dc, name ? name : value, {50, top, dpsRight - 60, bottom - 4},
+                DT_LEFT | DT_END_ELLIPSIS, light);
+            FormatAmount(value, actor.damage / elapsed, true);
+            drawColumn(dpsRight, value, top, bottom - 4, dpsText);
+            const double criticalPercent = actor.hits ? 100.0 * actor.criticalHits / actor.hits : 0.0;
+            swprintf(value, std::size(value), L"%.1f%%", criticalPercent);
+            drawColumn(critRight, value, top, bottom - 4, damageText);
+            FormatAmount(value, actor.highestHit, false);
+            drawColumn(highestRight, value, top, bottom - 4, damageText);
+            FormatAmount(value, static_cast<double>(actor.damage), false);
+            drawColumn(right, value, top, bottom - 4, damageText);
+        }
+    }
+    if (unlockedPanel) {
+        SelectObject(dc, caption);
+        DrawTextLine(dc, L"D-pad or arrows to move   B / F9 to lock", {titleLeft, area.bottom - FooterHeight,
+            right, area.bottom - 2}, DT_LEFT, gold);
+    }
+    SelectObject(dc, oldFont);
+    DeleteObject(font);
+    DeleteObject(caption);
+    if (clip) RestoreDC(dc, clip);
+}
+
+LRESULT CALLBACK HudProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_NCHITTEST) return HTTRANSPARENT;
+    if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (message == WM_SIZE && LOWORD(lparam) && HIWORD(lparam)) {
+        const auto region = CreateRoundRectRgn(0, 0, LOWORD(lparam), HIWORD(lparam),
+            PanelCornerDiameter, PanelCornerDiameter);
+        if (region && !SetWindowRgn(hwnd, region, FALSE)) DeleteObject(region);
+    }
+    if (message != WM_PAINT) return DefWindowProcW(hwnd, message, wparam, lparam);
+
+    PAINTSTRUCT paint{};
+    const auto dc = BeginPaint(hwnd, &paint);
+    RECT area{};
+    GetClientRect(hwnd, &area);
+    const auto canvas = CreateCompatibleDC(dc);
+    const auto pixels = CreateCompatibleBitmap(dc, area.right, area.bottom);
+    if (!canvas || !pixels) {
+        if (pixels) DeleteObject(pixels);
+        if (canvas) DeleteDC(canvas);
+        EndPaint(hwnd, &paint);
+        return 0;
+    }
+    const auto previous = SelectObject(canvas, pixels);
+    DrawMeter(canvas, area, displayedMeter, barAnimation, GetTickCount64(), compact, unlocked);
+    BitBlt(dc, 0, 0, area.right, area.bottom, canvas, 0, 0, SRCCOPY);
+    SelectObject(canvas, previous);
+    DeleteObject(pixels);
+    DeleteDC(canvas);
+    EndPaint(hwnd, &paint);
+    return 0;
+}
+
+DWORD WINAPI HudThread(void*) {
+    const auto instance = GetModuleHandleW(nullptr);
+    constexpr auto className = L"MonadoNextDpsOverlay";
+    WNDCLASSW setup{};
+    setup.hInstance = instance;
+    setup.lpfnWndProc = HudProc;
+    setup.lpszClassName = className;
+    if (!RegisterClassW(&setup)) return 0;
+
+    wchar_t theme[16]{};
+    GetPrivateProfileStringW(L"Overlay", L"Theme", L"native", theme, 16, settingsFile);
+    compact = _wcsicmp(theme, L"compact") == 0;
+    const auto opacity = std::clamp(GetPrivateProfileIntW(L"Overlay", L"Opacity", 232, settingsFile), 100U, 255U);
+    const bool hideDuringEvents = GetPrivateProfileIntW(L"Overlay", L"HideDuringEvents", 1, settingsFile) != 0;
+    panelPosition.x = static_cast<LONG>(GetPrivateProfileIntW(L"Overlay", L"X", DefaultX, settingsFile));
+    panelPosition.y = static_cast<LONG>(GetPrivateProfileIntW(L"Overlay", L"Y", DefaultY, settingsFile));
+    HWND hud = nullptr;
+    bool enabled = true;
+    bool heldToggle = false;
+    bool heldMove = false;
+    bool hotkeysActive = false;
+    bool toggleRegistered = false;
+    bool moveRegistered = false;
+    bool arrowsActive = false;
+    bool keyboardMove = false;
+    HudState hudState = HudState::Waiting;
+    const char* lastHudReason = nullptr;
+    ULONGLONG lastStateCheck = 0;
+    ULONGLONG lastProfileCheck = 0;
+    ULONGLONG lastPaint = 0;
+    MSG message{};
+    for (;;) {
+        bool togglePressed = false;
+        bool movePressed = false;
+        POINT nudge{};
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            if (message.message == WM_HOTKEY) {
+                togglePressed |= message.wParam == ToggleHotkey;
+                movePressed |= message.wParam == MoveHotkey;
+                if (message.wParam == FirstArrowHotkey) nudge.x -= 16;
+                if (message.wParam == FirstArrowHotkey + 1) nudge.y -= 16;
+                if (message.wParam == FirstArrowHotkey + 2) nudge.x += 16;
+                if (message.wParam == FirstArrowHotkey + 3) nudge.y += 16;
+                continue;
+            }
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        DWORD foregroundPid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &foregroundPid);
+        const bool foreground = foregroundPid == GetCurrentProcessId();
+        const auto now = GetTickCount64();
+        if (now - lastProfileCheck >= 250) {
+            lastProfileCheck = now;
+            const bool active = ProfileEnabled();
+            if (active != recording.load(std::memory_order_relaxed)) {
+                SetRecording(active);
+                Status("profile", active ? "enabled" : "disabled");
+                if (active) enabled = true;
+                keyboardMove = unlocked = false;
+            }
+        }
+        const bool profileActive = recording.load(std::memory_order_relaxed);
+        const bool wantHotkeys = foreground && profileActive;
+        if (wantHotkeys != hotkeysActive) {
+            hotkeysActive = wantHotkeys;
+            if (wantHotkeys) {
+                toggleRegistered = RegisterHotKey(nullptr, ToggleHotkey, MOD_NOREPEAT, VK_F8);
+                moveRegistered = RegisterHotKey(nullptr, MoveHotkey, MOD_NOREPEAT, VK_F9);
+            } else {
+                if (toggleRegistered) UnregisterHotKey(nullptr, ToggleHotkey);
+                if (moveRegistered) UnregisterHotKey(nullptr, MoveHotkey);
+                toggleRegistered = moveRegistered = false;
+            }
+        }
+        if (!profileActive) {
+            TakeControllerInput(false, false, now);
+            if (arrowsActive) {
+                for (int i = 0; i < 4; ++i) UnregisterHotKey(nullptr, FirstArrowHotkey + i);
+                arrowsActive = false;
+            }
+            if (hud && IsWindowVisible(hud)) ShowWindow(hud, SW_HIDE);
+            Sleep(50);
+            continue;
+        }
+        if (!IsWindow(gameWindow) || !IsWindowVisible(gameWindow) || !IsWindow(hud)) {
+            if (IsWindow(hud)) DestroyWindow(hud);
+            hud = nullptr;
+            gameWindow = nullptr;
+            EnumWindows(FindGameWindow, reinterpret_cast<LPARAM>(&gameWindow));
+            if (gameWindow) {
+                hud = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW |
+                    WS_EX_TRANSPARENT, className, L"Party DPS", WS_POPUP,
+                    0, 0, PanelWidth, PanelHeight(0, compact, false), gameWindow, nullptr, instance, nullptr);
+                if (hud) {
+                    SetLayeredWindowAttributes(hud, 0, static_cast<BYTE>(opacity), LWA_ALPHA);
+                    Trace("hud");
+                    Status("window", "overlay-created");
+                }
+            }
+            if (!hud) {
+                TakeControllerInput(false, false, now);
+                Snapshot();
+                Sleep(250);
+                continue;
+            }
+        }
+        const bool f8 = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+        const bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+        const bool keyboardToggle = foreground && (togglePressed || (!toggleRegistered && f8 && !heldToggle));
+        const bool moveRequested = movePressed || (!moveRegistered && f9 && !heldMove);
+        heldToggle = f8;
+        heldMove = f9;
+        if (now - lastStateCheck >= 100) {
+            lastStateCheck = now;
+            const char* reason = nullptr;
+            const auto observed = ReadHudState(hideDuringEvents, &reason);
+            if (lastHudReason != reason) {
+                lastHudReason = reason;
+                Status("visibility", reason);
+            }
+            if (hudState != observed) {
+                if (hudState == HudState::Event) Trace("scene-end");
+                hudState = observed;
+                if (hudState == HudState::Event) Trace("scene-start");
+                Trace("hud-state", 0, 0, static_cast<unsigned>(hudState));
+            }
+        }
+        const bool inGameplay = hudState == HudState::Gameplay;
+        const bool inForegroundField = foreground && inGameplay && !IsIconic(gameWindow);
+        const bool keyboardMoveRequested = inForegroundField && moveRequested;
+        const auto controllerInput = TakeControllerInput(inForegroundField, keyboardMoveRequested || keyboardToggle, now);
+        if (keyboardToggle || controllerInput.toggleVisibility) enabled = !enabled;
+        if (!inForegroundField || !enabled) keyboardMove = false;
+        if (keyboardMoveRequested) {
+            keyboardMove = !unlocked;
+            enabled = true;
+        }
+        if (controllerInput.moving) enabled = true;
+        const bool show = enabled && inForegroundField;
+        const bool nextUnlocked = show && (keyboardMove || controllerInput.moving);
+        const bool moveModeChanged = unlocked != nextUnlocked;
+        unlocked = nextUnlocked;
+        const bool useArrows = unlocked;
+        if (useArrows != arrowsActive) {
+            arrowsActive = useArrows;
+            for (int i = 0; i < 4; ++i) {
+                if (arrowsActive) RegisterHotKey(nullptr, FirstArrowHotkey + i, 0, VK_LEFT + i);
+                else UnregisterHotKey(nullptr, FirstArrowHotkey + i);
+            }
+        }
+        if (!useArrows) nudge = {};
+        nudge.x += controllerInput.nudge.x;
+        nudge.y += controllerInput.nudge.y;
+        const auto paintInterval = barAnimation.moving ? 32ULL : 100ULL;
+        if (now - lastPaint >= paintInterval) displayedMeter = Snapshot();
+        const int height = PanelHeight(displayedMeter.actorCount, compact, unlocked);
+        if (show && (nudge.x || nudge.y)) {
+            RECT client{};
+            GetClientRect(gameWindow, &client);
+            const auto position = PanelOffset(panelPosition, client, height);
+            panelPosition = {
+                std::clamp(position.x + nudge.x, 0L, (std::max)(0L, client.right - PanelWidth)) + PanelWidth - SavedPositionWidth,
+                std::clamp(position.y + nudge.y, 0L, (std::max)(0L, client.bottom - height)),
+            };
+            SavePosition();
+        }
+        if (show && (now - lastPaint >= paintInterval || moveModeChanged || nudge.x || nudge.y ||
+                     !IsWindowVisible(hud))) {
+            lastPaint = now;
+            RECT client{};
+            GetClientRect(gameWindow, &client);
+            POINT corner{};
+            ClientToScreen(gameWindow, &corner);
+            const auto position = PanelOffset(panelPosition, client, height);
+            SetWindowPos(hud, HWND_TOP, corner.x + position.x, corner.y + position.y, PanelWidth, height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+            InvalidateRect(hud, nullptr, FALSE);
+        } else if (!show && IsWindowVisible(hud)) {
+            ShowWindow(hud, SW_HIDE);
+        }
+        if (now - lastPaint >= paintInterval) lastPaint = now;
+        Sleep(16);
+    }
+}
+}
+
+void MonadoDpsController(Ctx* context) {
+    if (!controllerAllowed.load(std::memory_order_relaxed)) return;
+    const auto state = context->x[31];
+    // GetNpadState has returned into the caller's stack buffer. All five styles
+    // share the sampling number, buttons and connection attributes at these offsets.
+    if (!(Guest<uint32_t>(state + 0x20) & 1)) return;
+    const auto id = Guest<uint32_t>(context->x[29] - 4);
+    if (id > 7 && id != 0x20) return;
+    const auto buttons = Guest<uint64_t>(state + 8);
+    AcquireSRWLockExclusive(&controllerLock);
+    if (controllerAllowed.load(std::memory_order_relaxed)) {
+        if (controllerId == NoController && (buttons & PadSticks) == PadSticks) controllerId = id;
+        if (controllerId == id) {
+            lastControllerSample = GetTickCount64();
+            const auto filtered = controller.Update(buttons, lastControllerSample);
+            if (filtered != buttons) {
+                WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(state + 8),
+                    &filtered, sizeof(filtered), nullptr);
+            }
+            if (!controller.moving && !controller.chord && !controller.consumed) controllerId = NoController;
+        }
+    }
+    ReleaseSRWLockExclusive(&controllerLock);
+}
+
+void MonadoDpsStart() {
+    standalone = Environment(L"MONADO_DPS_STANDALONE") == L"1";
+    profileMods = Environment(L"NXRT_FS_MODS");
+    if (!standalone) {
+        if (profileMods.empty()) return;
+        const auto disabled = L"," + Environment(L"NXRT_MODS_DISABLED") + L",";
+        if (disabled.find(L",Party DPS,") != std::wstring::npos) return;
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(profileMods / DpsPackage / L"cheats/BB7B2F62784F5FAA.txt", error))
+            return;
+    }
+    SetRecording(ProfileEnabled());
+    Status("profile", recording.load(std::memory_order_relaxed) ? "startup-enabled" : "startup-disabled");
+    char value[8]{};
+    trace = GetEnvironmentVariableA("MONADO_DPS_TRACE", value, sizeof(value)) != 0 && value[0] == '1';
+    const auto length = GetFullPathNameW(L"monado-dps.ini", MAX_PATH, settingsFile, nullptr);
+    if (!length || length >= MAX_PATH) settingsFile[0] = 0;
+    Trace("boot");
+    if (const auto thread = CreateThread(nullptr, 0, HudThread, nullptr, 0, nullptr)) CloseHandle(thread);
+}
+
+void MonadoDpsObserveWorld(uint64_t world) {
+    if (recording.load(std::memory_order_relaxed) && world >= 0x2000000000ULL && world < 0x8000000000ULL)
+        observedWorld.store(world, std::memory_order_relaxed);
+}
+
+void MonadoDpsEncounter(Ctx* context, bool entering) {
+    if (!recording.load(std::memory_order_relaxed)) return;
+    const Participant participant{
+        Guest<uint32_t>(context->x[1] + 8),
+        Guest<uint32_t>(context->x[2] + 8),
+    };
+    if (!participant.recipient || !participant.entity) return;
+
+    AcquireSRWLockExclusive(&lock);
+    if (!recording.load(std::memory_order_relaxed)) {
+        ReleaseSRWLockExclusive(&lock);
+        return;
+    }
+    const auto now = GetTickCount64();
+    const auto end = meter.participants.begin() + meter.participantCount;
+    const auto match = std::find(meter.participants.begin(), end, participant);
+    Trace(entering ? "enter" : "leave", participant.recipient, participant.entity, meter.participantCount);
+    if (entering && match == end && meter.participantCount < MaxParticipants) {
+        if (meter.participantCount == 0) {
+            // A late-start notification can follow the initial damaging hit in the same update.
+            if (!meter.active || now - meter.lastHit >= QuietMs) Start(now);
+        }
+        meter.participants[meter.participantCount++] = participant;
+    } else if (!entering && match != end) {
+        *match = meter.participants[--meter.participantCount];
+        if (meter.participantCount == 0) Finish(now);
+    }
+    ReleaseSRWLockExclusive(&lock);
+}
+
+void MonadoDpsBattleResult() {
+    if (!recording.load(std::memory_order_relaxed)) return;
+    AcquireSRWLockExclusive(&lock);
+    meter.participantCount = 0;
+    Finish(meter.lastHit);
+    ReleaseSRWLockExclusive(&lock);
+}
+
+void MonadoDpsDamage(Ctx* context, bool direct) {
+    if (!recording.load(std::memory_order_relaxed)) return;
+    const int damage = context->v[0].s32[0];
+    if (damage <= 0 || (direct && (context->x[20] & 1))) return;
+    const uint64_t frame = context->x[29];
+    if (frame - context->x[31] != (direct ? 0x130 : 0x3bb0)) return;
+
+    const auto source = frame - (direct ? 0x10 : 0x80);
+    const auto target = frame - (direct ? 0x20 : 0x70);
+    if (Guest<uint32_t>(source + 8) != 2 || Guest<uint32_t>(target + 8) != 4) return;
+    const uint64_t actor = Guest<uint64_t>(source);
+    if (!actor || !Guest<uint64_t>(target)) return;
+
+    // The linked dispatch merges stack flags into the copied payload. Its mask,
+    // like the direct path's mask, preserves the critical bit already in x8.
+    const auto flags = context->x[8] | (direct ? 0 : Guest<uint32_t>(context->x[31] + 0x34));
+    const bool critical = (flags & CriticalHitFlag) != 0;
+
+    AcquireSRWLockExclusive(&lock);
+    if (!recording.load(std::memory_order_relaxed)) {
+        ReleaseSRWLockExclusive(&lock);
+        return;
+    }
+    const auto now = GetTickCount64();
+    if (!meter.active || now - meter.lastHit >= QuietMs) {
+        meter.participantCount = 0;
+        Start(now);
+    }
+    lastDamageWorld.store(WorldFromManager(Guest<uint64_t>(context->x[19] + 8)), std::memory_order_relaxed);
+    meter.lastHit = now;
+    const auto end = meter.actors.begin() + meter.actorCount;
+    auto found = std::find_if(meter.actors.begin(), end, [actor](const Actor& a) { return a.identity == actor; });
+    if (found == end && meter.actorCount < MaxActors) {
+        ++meter.actorCount;
+        *found = {.identity = actor};
+    }
+    if (found != meter.actors.begin() + meter.actorCount) {
+        found->damage += damage;
+        found->highestHit = (std::max)(found->highestHit, static_cast<uint32_t>(damage));
+        ++found->hits;
+        found->criticalHits += critical;
+        if (!found->character) {
+            found->character = CharacterRow(context, direct);
+            if (found->character) Trace("actor", actor, found->character);
+        }
+    }
+    Trace(direct ? "direct" : "linked", actor, Guest<uint64_t>(target), damage);
+    ReleaseSRWLockExclusive(&lock);
+}
