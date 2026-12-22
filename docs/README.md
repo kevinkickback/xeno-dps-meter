@@ -12,7 +12,7 @@ Supports **Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4** on Windows, with a
 2. Run **Install Party DPS.cmd**, choose your recomp, and select its game folder. Wait for the installer to finish.
 3. Open your usual launcher and play. **Monado Next** users select the profile shown by the installer and enable **F1 → Cheats → Show Party DPS**. **XC1DE NS2 Recomp** users are ready to play.
 
-Choose the folder containing `xcde.exe` for Monado Next or `xc1de_boot.exe` for XC1DE NS2 Recomp. Folder names and drive letters are up to you. If Monado Next’s launcher is separate, the installer may also ask for the folder containing `VERSION` and `tools`.
+Choose the folder containing `xcde.exe` for Monado Next or `xc1de_boot.exe` for XC1DE NS2 Recomp. If Monado Next’s launcher is separate, the installer may also ask for the folder containing `VERSION` and `tools`.
 
 Each release includes a SHA-256 checksum and GitHub build provenance. With GitHub CLI, run `gh attestation verify <downloaded-zip> --repo kevinkickback/xeno-dps-meter` to verify the ZIP.
 
@@ -25,10 +25,6 @@ Each release includes a SHA-256 checksum and GitHub build provenance. With GitHu
 | Lock and keep position | **F9** | **B / Cancel** |
 
 The meter hides during game menus and detected cutscenes. Temporary hiding keeps tracking active. On Monado Next, **Show Party DPS** also controls whether the meter tracks damage. Crit % counts positive damage events flagged as critical by the game. Multi-hit Arts can contribute several events. After a battle, the meter keeps the last totals. The fallback can split a fight after a long gap between hits.
-
-## XC1DE NS2 Recomp
-
-The [XC1DE NS2 Recomp adapter](xc1de.md) keeps the meter available after a rebuild through the installation’s setup pipeline.
 
 ## Uninstall or troubleshoot
 
