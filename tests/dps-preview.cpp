@@ -1,7 +1,18 @@
 #include "../src/xeno_dps.cpp"
 #include <cassert>
 
-int main() {
+int main(int argc, char** argv) {
+    const auto outputPath = std::filesystem::absolute("dps-all-stats-preview.bmp");
+    if (argc == 2) {
+        std::filesystem::current_path(argv[1]);
+        const auto icons = LoadInstalledComboIcons();
+        assert(icons.loaded);
+        constexpr auto center = (StatusSize / 2) * StatusSize + StatusSize / 2;
+        for (unsigned i = 0; i < icons.ready.size(); ++i) {
+            assert(icons.ready[i][center] != icons.cooling[i][center]);
+            assert(icons.ready[i] != icons.ready[(i + 1) % icons.ready.size()]);
+        }
+    }
     Meter demo{};
     demo.started = 1000;
     demo.lastHit = 40300;
@@ -72,16 +83,16 @@ int main() {
         }
         return false;
     };
-    assert(hasText(44, firstCooldown, 63));  // First icon packs beside the name.
-    assert(hasText(65, firstCooldown, 95));  // Topple countdown.
-    assert(hasText(111, firstCooldown, 132));  // Daze ready.
-    assert(hasText(44, firstCooldown + CooldownRowHeight, 63)); // Fiora's Break ready.
-    assert(!hasText(70, firstCooldown + CooldownRowHeight, 115)); // Ready icon has no timer.
+    assert(hasText(54, firstCooldown, 72));  // First icon packs beside the name.
+    assert(hasText(80, firstCooldown, 104));  // Topple countdown.
+    assert(hasText(121, firstCooldown, 143));  // Daze ready.
+    assert(hasText(57, firstCooldown + CooldownRowHeight, 74)); // Fiora's Break ready.
+    assert(!hasText(88, firstCooldown + CooldownRowHeight, 115)); // Ready icon has no timer.
     BITMAPFILEHEADER file{};
     file.bfType = 0x4d42;
     file.bfOffBits = sizeof(file) + sizeof(dib);
     file.bfSize = file.bfOffBits + dib.biSizeImage;
-    auto* output = std::fopen("dps-all-stats-preview.bmp", "wb");
+    auto* output = _wfopen(outputPath.c_str(), L"wb");
     assert(output);
     std::fwrite(&file, sizeof(file), 1, output);
     std::fwrite(&dib, sizeof(dib), 1, output);

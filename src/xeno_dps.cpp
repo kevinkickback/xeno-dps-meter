@@ -593,21 +593,131 @@ COLORREF Blend(COLORREF base, COLORREF tint, int percent) {
         mix(GetBValue(base), GetBValue(tint)));
 }
 
-void DrawGlyph(HDC dc, int x, int y, ActorStyle style) {
-    const auto pen = CreatePen(PS_SOLID, 2, style.color);
+constexpr auto PanelBackground = RGB(48, 40, 34);
+constexpr int StatusSize = 32;
+using StatusTile = std::array<uint32_t, StatusSize * StatusSize>;
+
+struct ComboIcons {
+    std::array<StatusTile, 3> ready{}, cooling{};
+    bool loaded = false;
+};
+
+uint64_t LittleEndian(const uint8_t* bytes, size_t size) {
+    uint64_t result = 0;
+    for (size_t i = 0; i < size; ++i) result |= static_cast<uint64_t>(bytes[i]) << (8 * i);
+    return result;
+}
+
+void DecodeStatusBlock(const uint8_t* block, int x, int y, StatusTile& ready, StatusTile& cooling) {
+    const auto color = [](uint32_t value) {
+        const auto red = (value >> 11) & 31;
+        const auto green = (value >> 5) & 63;
+        const auto blue = value & 31;
+        return RGB((red << 3) | (red >> 2), (green << 2) | (green >> 4), (blue << 3) | (blue >> 2));
+    };
+    const auto a = color(LittleEndian(block + 8, 2));
+    const auto b = color(LittleEndian(block + 10, 2));
+    const auto interpolate = [a, b](unsigned weight) {
+        const auto mix = [weight](unsigned u, unsigned v) { return ((3 - weight) * u + weight * v) / 3; };
+        return RGB(mix(GetRValue(a), GetRValue(b)), mix(GetGValue(a), GetGValue(b)),
+            mix(GetBValue(a), GetBValue(b)));
+    };
+    const COLORREF palette[]{a, b, interpolate(1), interpolate(2)};
+    std::array<unsigned, 8> alpha{block[0], block[1]};
+    const unsigned steps = alpha[0] > alpha[1] ? 7 : 5;
+    for (unsigned i = 1; i < steps; ++i) alpha[i + 1] = ((steps - i) * alpha[0] + i * alpha[1]) / steps;
+    if (steps == 5) alpha[7] = 255;
+    auto alphaBits = LittleEndian(block + 2, 6);
+    auto colorBits = LittleEndian(block + 12, 4);
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            const auto pixel = (y + row) * StatusSize + x + col;
+            const int opacity = alpha[alphaBits & 7] * 100 / 255;
+            const auto tint = palette[colorBits & 3];
+            const auto dibPixel = [](COLORREF value) {
+                return (static_cast<uint32_t>(GetRValue(value)) << 16) |
+                    (static_cast<uint32_t>(GetGValue(value)) << 8) | GetBValue(value);
+            };
+            ready[pixel] = dibPixel(Blend(PanelBackground, tint, opacity));
+            cooling[pixel] = dibPixel(Blend(PanelBackground, tint, opacity * 42 / 100));
+            alphaBits >>= 3;
+            colorBits >>= 2;
+        }
+    }
+}
+
+ComboIcons LoadComboIcons(const std::filesystem::path& romfs) {
+    ComboIcons icons{};
+    std::array<uint8_t, 16384> atlas{};
+    std::ifstream input(romfs / L"menu/image/icon_btl_status.wilay", std::ios::binary | std::ios::ate);
+    if (!input || input.tellg() != static_cast<std::streamoff>(atlas.size())) return icons;
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(atlas.data()), atlas.size())) return icons;
+    // Switch 2 2.0.0 compact status sheet. Texture data begins at 4096,
+    // and its LBIM footer identifies a 128x32 BC3 texture.
+    const auto footer = atlas.data() + atlas.size() - 40;
+    const auto table = atlas.data() + 602;
+    if (std::string_view(reinterpret_cast<const char*>(atlas.data()), 4) != "LAHD" ||
+        LittleEndian(atlas.data() + 36, 4) != 602 ||
+        LittleEndian(table, 4) != 24 || LittleEndian(table + 4, 4) != 1 ||
+        LittleEndian(table + 28, 4) != 4096 - 602 || LittleEndian(table + 32, 4) != atlas.size() - 4096 ||
+        std::string_view(reinterpret_cast<const char*>(footer + 36), 4) != "LBIM" ||
+        LittleEndian(footer + 8, 4) != 128 || LittleEndian(footer + 12, 4) != StatusSize ||
+        LittleEndian(footer + 24, 4) != 68) return icons;
+    constexpr int slots[]{3, 2, 0}; // Break, Topple, Daze. Sleep is slot 1.
+    for (size_t i = 0; i < std::size(slots); ++i) {
+        for (int y = 0; y < 8; ++y) {
+            for (int x = 0; x < 8; ++x) {
+                // Tegra block-linear storage with one GOB per column in this mip.
+                const int bx = slots[i] * 8 + x;
+                const int offset = 4096 + bx / 4 * 512 + bx % 4 / 2 * 256 +
+                    y / 2 * 64 + bx % 2 * 32 + y % 2 * 16;
+                DecodeStatusBlock(atlas.data() + offset, x * 4, y * 4, icons.ready[i], icons.cooling[i]);
+            }
+        }
+    }
+    icons.loaded = true;
+    return icons;
+}
+
+ComboIcons LoadInstalledComboIcons() {
+    wchar_t ini[MAX_PATH]{};
+    wchar_t romfs[MAX_PATH]{};
+    const auto length = GetFullPathNameW(L"nxrt.ini", MAX_PATH, ini, nullptr);
+    if (length && length < MAX_PATH)
+        GetPrivateProfileStringW(L"fs", L"romfs", L"romfs", romfs, MAX_PATH, ini);
+    return LoadComboIcons(romfs[0] ? romfs : L"romfs");
+}
+
+void DrawStatusTile(HDC dc, int x, int y, int size, const StatusTile& tile) {
+    BITMAPINFO bitmap{};
+    bitmap.bmiHeader.biSize = sizeof(bitmap.bmiHeader);
+    bitmap.bmiHeader.biWidth = StatusSize;
+    bitmap.bmiHeader.biHeight = -StatusSize;
+    bitmap.bmiHeader.biPlanes = 1;
+    bitmap.bmiHeader.biBitCount = 32;
+    bitmap.bmiHeader.biCompression = BI_RGB;
+    StretchDIBits(dc, x, y, size, size, 0, 0, StatusSize, StatusSize, tile.data(),
+        &bitmap, DIB_RGB_COLORS, SRCCOPY);
+}
+
+void DrawGlyph(HDC dc, int x, int y, ActorStyle style, int size = 22) {
+    const auto unit = [size](int value) { return (value * size + 11) / 22; };
+    const auto pen = CreatePen(PS_SOLID, unit(2), style.color);
     const auto oldPen = SelectObject(dc, pen);
     const auto oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    const auto stroke = [dc, x, y](int x0, int y0, int x1, int y1) {
-        MoveToEx(dc, x + x0, y + y0, nullptr);
-        LineTo(dc, x + x1, y + y1);
+    const auto stroke = [dc, x, y, unit](int x0, int y0, int x1, int y1) {
+        MoveToEx(dc, x + unit(x0), y + unit(y0), nullptr);
+        LineTo(dc, x + unit(x1), y + unit(y1));
     };
-    const auto path = [dc, x, y](std::initializer_list<POINT> points) {
+    const auto path = [dc, x, y, unit](std::initializer_list<POINT> points) {
         const auto start = points.begin();
-        MoveToEx(dc, x + start->x, y + start->y, nullptr);
-        for (auto point = start + 1; point != points.end(); ++point) LineTo(dc, x + point->x, y + point->y);
+        MoveToEx(dc, x + unit(start->x), y + unit(start->y), nullptr);
+        for (auto point = start + 1; point != points.end(); ++point)
+            LineTo(dc, x + unit(point->x), y + unit(point->y));
     };
-    const auto oval = [dc, x, y](int left, int top, int right, int bottom) {
-        Ellipse(dc, x + left, y + top, x + right, y + bottom);
+    const auto oval = [dc, x, y, unit](int left, int top, int right, int bottom) {
+        Ellipse(dc, x + unit(left), y + unit(top), x + unit(right), y + unit(bottom));
     };
     switch (style.glyph) {
     case Glyph::Blade:
@@ -755,8 +865,9 @@ void DrawGlyph(HDC dc, int x, int y, ActorStyle style) {
 constexpr int HeaderHeight = 33;
 constexpr int RowTop = 55;
 constexpr int FooterHeight = 24;
-constexpr int CooldownHeaderHeight = 20;
-constexpr int CooldownRowHeight = 20;
+constexpr int CooldownHeaderHeight = 26;
+constexpr int CooldownRowHeight = 30;
+constexpr int CooldownIconSize = 30;
 
 int RowPitch(bool dense) { return dense ? 27 : 32; }
 
@@ -861,7 +972,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     SetWindowExtEx(dc, LayoutWidth, logicalHeight, nullptr);
     SetViewportExtEx(dc, area.right, area.bottom, nullptr);
     area = {0, 0, LayoutWidth, logicalHeight};
-    Fill(dc, area, RGB(48, 40, 34));
+    Fill(dc, area, PanelBackground);
     for (int y = 0; y < HeaderHeight; ++y) {
         const auto shade = Blend(RGB(89, 73, 58), RGB(58, 47, 40), 100 * y / HeaderHeight);
         Fill(dc, {0, y, area.right, y + 1}, shade);
@@ -941,9 +1052,11 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
         }
     }
     if (CooldownHeight(data.cooldowns)) {
+        static const auto statusIcons = LoadInstalledComboIcons();
         const int top = data.showDamage ? StatsHeight(data.actorCount, dense) : HeaderHeight;
         Fill(dc, {titleLeft, top, right, top + 1}, track);
-        SelectObject(dc, caption);
+        // Use the same readable size and weight as the main meter rows.
+        SelectObject(dc, font);
         constexpr COLORREF colors[]{RGB(241, 165, 190), RGB(183, 218, 145), RGB(253, 218, 141)};
         constexpr Glyph icons[]{Glyph::Break, Glyph::Topple, Glyph::Daze};
         DrawTextLine(dc, data.showDamage ? L"Combo Arts Cooldowns" : L"Companions",
@@ -954,7 +1067,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
             const auto name = CharacterName(ally.character);
             SIZE nameSize{};
             GetTextExtentPoint32W(dc, name, static_cast<int>(std::wcslen(name)), &nameSize);
-            const int iconStart = titleLeft + nameSize.cx + 6;
+            const int iconStart = titleLeft + nameSize.cx + 3;
             DrawTextLine(dc, name, {titleLeft, y, iconStart, y + CooldownRowHeight}, DT_LEFT, light);
             if (std::none_of(ally.seconds.begin(), ally.seconds.end(), [](float seconds) { return seconds >= 0; })) {
                 DrawTextLine(dc, L"No tracked combo Arts", {iconStart, y, right, y + CooldownRowHeight},
@@ -966,12 +1079,20 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
                 if (seconds < 0) continue;
                 const bool ready = seconds == 0;
                 const auto color = ready ? colors[i] : Blend(track, colors[i], 40);
-                DrawGlyph(dc, x, y - 1, {color, icons[i]});
+                if (statusIcons.loaded)
+                    DrawStatusTile(dc, x, y, CooldownIconSize,
+                        ready ? statusIcons.ready[i] : statusIcons.cooling[i]);
+                else
+                    DrawGlyph(dc, x, y, {color, icons[i]}, CooldownIconSize);
+                x += CooldownIconSize;
                 if (!ready) {
                     swprintf(value, std::size(value), L"%.1fs", (std::max)(0.1F, seconds));
-                    DrawTextLine(dc, value, {x + 24, y, x + 64, y + CooldownRowHeight}, DT_LEFT, damageText);
+                    SIZE timerSize{};
+                    GetTextExtentPoint32W(dc, value, static_cast<int>(std::wcslen(value)), &timerSize);
+                    DrawTextLine(dc, value, {x, y, x + timerSize.cx + 2, y + CooldownRowHeight}, DT_LEFT, damageText);
+                    x += timerSize.cx;
                 }
-                x += ready ? 27 : 69;
+                x += 5;
             }
             y += CooldownRowHeight;
         }

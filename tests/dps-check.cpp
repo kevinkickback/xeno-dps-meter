@@ -283,7 +283,9 @@ int main() {
     shulk[0] = EquippedArt{.id = 2, .reaction = 18, .equipped = 1, .flags = 12};
     shulk[1] = EquippedArt{.id = 18, .remaining = 0, .total = 30, .reaction = 18, .equipped = 1, .flags = 4};
     assert((EarliestComboArts(shulk) == std::array<float, 3>{0, -1, -1}));
-    assert(PanelHeight(3, false, true, cooldowns) == PanelHeight(3, false, true) + OverlayPixels(45));
+    const int oneCooldownRow = CooldownHeaderHeight + CooldownRowHeight + 5;
+    assert(PanelHeight(3, false, true, cooldowns) == OverlayPixels(
+        StatsHeight(3, false) + FooterHeight + oneCooldownRow));
     std::array<char, 192> enemyText{"Little Vang"};
     Put(base + 0xa000, enemyText);
     Ctx enemyContext{};
@@ -297,7 +299,7 @@ int main() {
     assert(std::wstring_view{Snapshot().enemyName.data()} == L"Little Vang");
     SetFeatures(CooldownFeature);
     assert(!Snapshot().showDamage && Snapshot().cooldowns[0].character == 2);
-    assert(PanelHeight(0, false, false, cooldowns, false) == OverlayPixels(HeaderHeight + 45));
+    assert(PanelHeight(0, false, false, cooldowns, false) == OverlayPixels(HeaderHeight + oneCooldownRow));
     SetFeatures(DamageFeature);
     assert(Snapshot().showDamage && !Snapshot().cooldowns[0].character);
     SetFeatures(DamageFeature | CooldownFeature);
