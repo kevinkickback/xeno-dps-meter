@@ -36,6 +36,7 @@ struct CompanionCooldowns {
     ULONGLONG sampledAt = 0;
     uint16_t character = 0;
     std::array<float, 3> seconds{-1, -1, -1};
+    std::array<uint16_t, 9> equippedArts{};
 };
 
 using CooldownRows = std::array<CompanionCooldowns, 2>;
@@ -490,8 +491,7 @@ Meter Snapshot() {
     for (size_t i = 0; i < snapshot.cooldowns.size(); ++i) {
         const auto& sample = latestCooldowns[i];
         if (sample.character && sample.character == party[i + 1] && sample.world == world &&
-            now - sample.sampledAt <= 500 &&
-            std::any_of(sample.seconds.begin(), sample.seconds.end(), [](float value) { return value >= 0; }))
+            now - sample.sampledAt <= 500)
             snapshot.cooldowns[i] = sample;
     }
     ReleaseSRWLockExclusive(&lock);
@@ -884,24 +884,27 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
         SelectObject(dc, caption);
         constexpr const wchar_t* labels[]{L"Break", L"Topple", L"Daze"};
         constexpr COLORREF colors[]{RGB(241, 165, 190), RGB(183, 218, 145), RGB(253, 218, 141)};
-        const int columns[]{right - 158, right - 79, right};
-        DrawTextLine(dc, L"AI Arts", {titleLeft, top + 2, columns[0] - 74, top + CooldownHeaderHeight}, DT_LEFT, muted);
-        for (size_t i = 0; i < std::size(labels); ++i)
-            drawColumn(columns[i], labels[i], top + 2, top + CooldownHeaderHeight, colors[i]);
+        const int columns[]{right - 184, right - 92, right};
+        DrawTextLine(dc, L"AI Arts", {titleLeft, top + 2, right, top + CooldownHeaderHeight}, DT_LEFT, muted);
         int y = top + CooldownHeaderHeight;
         for (const auto& ally : data.cooldowns) {
             if (!ally.character) continue;
-            DrawTextLine(dc, CharacterName(ally.character), {titleLeft, y, columns[0] - 74, y + CooldownRowHeight},
+            DrawTextLine(dc, CharacterName(ally.character), {titleLeft, y, columns[0] - 94, y + CooldownRowHeight},
                 DT_LEFT | DT_END_ELLIPSIS, light);
+            if (std::none_of(ally.seconds.begin(), ally.seconds.end(), [](float seconds) { return seconds >= 0; })) {
+                DrawTextLine(dc, L"No tracked combo Arts", {columns[0] - 90, y, right, y + CooldownRowHeight},
+                    DT_LEFT, muted);
+            }
             for (size_t i = 0; i < ally.seconds.size(); ++i) {
                 const auto seconds = ally.seconds[i];
                 if (seconds < 0) continue;
                 if (seconds == 0) {
-                    drawColumn(columns[i], L"Ready", y, y + CooldownRowHeight, colors[i]);
+                    swprintf(value, std::size(value), L"%ls Ready", labels[i]);
                 } else {
-                    swprintf(value, std::size(value), L"%.1f s", (std::max)(0.1F, seconds));
-                    drawColumn(columns[i], value, y, y + CooldownRowHeight, damageText);
+                    swprintf(value, std::size(value), L"%ls %.1fs", labels[i], (std::max)(0.1F, seconds));
                 }
+                DrawTextLine(dc, value, {columns[i] - 90, y, columns[i], y + CooldownRowHeight},
+                    DT_LEFT | DT_END_ELLIPSIS, seconds == 0 ? colors[i] : damageText);
             }
             y += CooldownRowHeight;
         }
@@ -1138,11 +1141,11 @@ DWORD WINAPI HudThread(void*) {
 
 void MonadoDpsCompanionCooldowns(Ctx* context) {
     if (!recording.load(std::memory_order_relaxed)) return;
-    // 4D9120 calls the native cooldown update with the battle data in x20
-    // and its owner in x21. 5171A0 constructs this specific playable type.
-    const auto owner = context->x[21];
-    const auto battle = context->x[20];
-    if (battle != owner + 0x60 || Guest<uint64_t>(owner) != 0x7100BAF8E0ULL ||
+    // The playable update at 4D9640 holds its owner in x20. Sample after
+    // 4D9120 returns even when it skips the native recast step in the field.
+    const auto owner = context->x[20];
+    const auto battle = owner + 0x60;
+    if (Guest<uint64_t>(owner) != 0x7100BAF8E0ULL ||
         Guest<uint64_t>(battle) != 0x7100BAF240ULL) return;
     const auto row = Guest<uint32_t>(battle + 8);
     if (!row || row > UINT16_MAX || !CharacterName(static_cast<uint16_t>(row))) return;
@@ -1166,11 +1169,29 @@ void MonadoDpsCompanionCooldowns(Ctx* context) {
     const auto bank = Guest<int32_t>(battle + 0x0c);
     if (bank < 0 || bank > 1) return;
     const auto arts = Guest<std::array<EquippedArt, 9>>(battle + 0x190 + bank * 0x480);
-    const CompanionCooldowns sample{world, now, static_cast<uint16_t>(row), EarliestComboArts(arts)};
+    CompanionCooldowns sample{world, now, static_cast<uint16_t>(row), EarliestComboArts(arts)};
+    for (size_t i = 0; i < arts.size(); ++i) if (arts[i].equipped) sample.equippedArts[i] = arts[i].id;
+    if (std::none_of(sample.equippedArts.begin(), sample.equippedArts.end(), [](auto id) { return id != 0; })) return;
     AcquireSRWLockExclusive(&lock);
     auto& latest = latestCooldowns[slot];
-    if (now >= latest.sampledAt) latest = sample;
+    const bool publish = now >= latest.sampledAt;
+    const bool changedPalette = publish &&
+        (latest.world != world || latest.character != row || latest.equippedArts != sample.equippedArts);
+    if (publish) latest = sample;
     ReleaseSRWLockExclusive(&lock);
+    if (changedPalette) {
+        char details[384]{};
+        int written = std::snprintf(details, sizeof(details), "row=%u bank=%d break=%.1f topple=%.1f daze=%.1f arts=",
+            static_cast<unsigned>(row), bank, sample.seconds[0], sample.seconds[1], sample.seconds[2]);
+        for (size_t i = 0; i < arts.size() && written > 0 && written < static_cast<int>(sizeof(details)); ++i) {
+            const auto& art = arts[i];
+            if (!sample.equippedArts[i]) continue;
+            written += std::snprintf(details + written, sizeof(details) - written, " %u:%u:%.1f:%.1f:%u",
+                static_cast<unsigned>(art.id), static_cast<unsigned>(art.reaction), art.remaining, art.total,
+                static_cast<unsigned>(art.flags));
+        }
+        Status("ai-arts", details);
+    }
 }
 
 void MonadoDpsController(Ctx* context) {

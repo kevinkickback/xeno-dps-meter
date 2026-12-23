@@ -32,7 +32,11 @@ int main() {
     demo.started = 1000;
     demo.actorCount = 3;
     demo.actors[0].damage = 55267;
-    const int height = PanelHeight(demo.actorCount, false, false);
+    demo.cooldowns[0].character = 2;
+    demo.cooldowns[0].seconds = {-1, 3.2F, 0};
+    demo.cooldowns[1].character = 3;
+    demo.cooldowns[1].seconds = {0, -1, -1};
+    const int height = PanelHeight(demo.actorCount, false, false, demo.cooldowns);
     BITMAPINFO info{};
     auto& dib = info.bmiHeader;
     dib.biSize = sizeof(dib);
@@ -59,6 +63,19 @@ int main() {
     assert(GetPixel(dc, 120, bar + RowPitch(false) * 2) != GetPixel(dc, 230, bar + RowPitch(false) * 2));
     assert(GetPixel(dc, 230, bar + RowPitch(false) * 2) == RGB(76, 63, 54));
     assert(GetPixel(dc, 230, bar + RowPitch(false) * 2 - 3) == RGB(48, 40, 34));
+    const int firstCooldown = StatsHeight(demo.actorCount, false) + CooldownHeaderHeight;
+    const auto hasText = [&](int left, int top, int right) {
+        for (int y = top; y < top + CooldownRowHeight; ++y) {
+            for (int x = left; x < right; ++x) {
+                if (GetPixel(dc, x, y) != RGB(48, 40, 34)) return true;
+            }
+        }
+        return false;
+    };
+    assert(!hasText(134, firstCooldown, 210)); // Reyn has no Break Art.
+    assert(hasText(225, firstCooldown, 303));  // Topple countdown.
+    assert(hasText(318, firstCooldown, 399));  // Daze Ready.
+    assert(hasText(134, firstCooldown + CooldownRowHeight, 210)); // Fiora's Break Ready.
     BITMAPFILEHEADER file{};
     file.bfType = 0x4d42;
     file.bfOffBits = sizeof(file) + sizeof(dib);

@@ -266,8 +266,7 @@ int main() {
     arts[5].reaction = 15;
     Put(battle + 0x190 + 0x480, arts);
     Ctx cooldownContext{};
-    cooldownContext.x[20] = battle;
-    cooldownContext.x[21] = owner;
+    cooldownContext.x[20] = owner;
     MonadoDpsObserveWorld(world);
     MonadoDpsCompanionCooldowns(&cooldownContext);
     const auto cooldowns = Snapshot().cooldowns;
