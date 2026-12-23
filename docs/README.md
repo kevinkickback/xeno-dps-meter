@@ -1,11 +1,7 @@
 <div align="center">
-
-# Xeno Combat Tools
-
-**A party damage meter and companion Art cooldowns for Xenoblade Chronicles: Definitive Edition on Windows**
-
-![The DPS meter with sample fight data and Shulk's Daze on cooldown](images/dps-meter.png)
-
+  <img src="images/dps-meter.png" alt="Xeno Combat Tools in battle with Shulk's Daze on cooldown" width="499">
+  <h1>Xeno Combat Tools</h1>
+  <p><strong>A party damage meter and companion Art cooldowns for Xenoblade Chronicles: Definitive Edition on Windows</strong></p>
 </div>
 
 ## ✨ Features
@@ -42,10 +38,7 @@ The meter defaults to the bottom-left corner and remembers where you move it. It
 - If the installer reports missing build files or a mismatched runtime, finish or repair the supported setup using its normal launcher.
 - If the meter is missing, press **F8** during gameplay to clear a temporary hide. On Monado Next, confirm **Xeno Combat Tools** is checked under **Mods & cheats → Installed packages** in the active profile.
 - XC1DE NS2 Recomp keeps the meter linked when its setup rebuilds the game. Reinstall the updated meter if a Monado Next rebuild restores its stock executable. [XC1DE guide](xc1de.md) · [Monado Next guide](monado-next.md)
-
-## 📦 Release Verification
-
-Each release includes a SHA-256 checksum and GitHub build provenance. To verify the ZIP with GitHub CLI, run `gh attestation verify <downloaded-zip> --repo kevinkickback/xeno-dps-meter`.
+- Each release includes a SHA-256 checksum and GitHub build provenance. To verify the ZIP with GitHub CLI, run `gh attestation verify <downloaded-zip> --repo kevinkickback/xeno-dps-meter`.
 
 ## 📄 License
 
