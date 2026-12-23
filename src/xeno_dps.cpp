@@ -68,18 +68,23 @@ struct Meter {
     unsigned actorCount;
     CooldownRows cooldowns;
     bool showDamage = true;
+    std::array<wchar_t, 96> enemyName{};
 };
 
 SRWLOCK lock = SRWLOCK_INIT;
 Meter meter{};
+std::array<wchar_t, 96> selectedEnemyName{};
+uint64_t selectedEnemyWorld = 0;
+thread_local bool readingEnemyName = false;
 bool trace = false;
 HWND gameWindow = nullptr;
 POINT panelPosition{DefaultX, DefaultY};
 bool unlocked = false;
 bool compact = false;
-constexpr std::wstring_view DpsPackage = L"Party DPS";
-constexpr std::string_view DpsToggle = "Party DPS\tShow Party DPS";
-constexpr std::string_view CooldownToggle = "Party DPS\tShow AI Art Cooldowns";
+constexpr std::wstring_view DpsPackage = L"Xeno Combat Tools";
+constexpr std::wstring_view LegacyPackage = L"Party DPS";
+constexpr std::string_view DpsToggle = "Xeno Combat Tools\tShow DPS Meter";
+constexpr std::string_view CooldownToggle = "Xeno Combat Tools\tShow AI Art Cooldown";
 constexpr unsigned DamageFeature = 1;
 constexpr unsigned CooldownFeature = 2;
 std::filesystem::path profileMods;
@@ -120,16 +125,24 @@ bool HasLine(const std::filesystem::path& file, std::string_view wanted) {
     return false;
 }
 
+std::wstring_view InstalledPackage() {
+    if (profileMods.empty()) return {};
+    std::error_code error;
+    for (auto name : {DpsPackage, LegacyPackage}) {
+        if (std::filesystem::is_regular_file(profileMods / name / L"cheats/BB7B2F62784F5FAA.txt", error)) return name;
+    }
+    return {};
+}
+
 unsigned ProfileFeatures() {
     if (standalone || xc1dePort) return DamageFeature | CooldownFeature;
-    if (profileMods.empty()) return 0;
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(profileMods / DpsPackage / L"cheats/BB7B2F62784F5FAA.txt", error))
-        return 0;
-    if (HasLine(profileMods / L".disabled.txt", "Party DPS")) return 0;
+    const auto installed = InstalledPackage();
+    if (installed.empty()) return 0;
+    const bool legacy = installed == LegacyPackage;
+    if (HasLine(profileMods / L".disabled.txt", legacy ? "Party DPS" : "Xeno Combat Tools")) return 0;
     const auto selected = profileMods / L".cheats_enabled.tsv";
-    return (HasLine(selected, DpsToggle) ? DamageFeature : 0) |
-        (HasLine(selected, CooldownToggle) ? CooldownFeature : 0);
+    return (HasLine(selected, legacy ? "Party DPS\tShow Party DPS" : DpsToggle) ? DamageFeature : 0) |
+        (HasLine(selected, legacy ? "Party DPS\tShow AI Art Cooldowns" : CooldownToggle) ? CooldownFeature : 0);
 }
 
 void SetFeatures(unsigned enabled) {
@@ -141,7 +154,11 @@ void SetFeatures(unsigned enabled) {
         lastDamageWorld.store(0, std::memory_order_relaxed);
     }
     if (changed & CooldownFeature) latestCooldowns = {};
-    if (!enabled) observedWorld.store(0, std::memory_order_relaxed);
+    if (!enabled) {
+        observedWorld.store(0, std::memory_order_relaxed);
+        selectedEnemyWorld = 0;
+        selectedEnemyName = {};
+    }
     features.store(enabled, std::memory_order_relaxed);
     ReleaseSRWLockExclusive(&lock);
 }
@@ -261,6 +278,9 @@ void Start(ULONGLONG now) {
     meter.ended = 0;
     meter.lastHit = now;
     meter.active = true;
+    meter.enemyName = {};
+    if (selectedEnemyWorld && selectedEnemyWorld == observedWorld.load(std::memory_order_relaxed))
+        meter.enemyName = selectedEnemyName;
     meter.actorCount = 0;
     meter.actors = {};
     Trace("start");
@@ -519,6 +539,7 @@ void DrawTextLine(HDC dc, const wchar_t* value, RECT rect, UINT flags, COLORREF 
 enum class Glyph {
     Blade, Shield, Daggers, Katana, Sight, Paw, Spark, Rifle, Claws, Key, Cross, Tower,
     Leaf, Note, Drop, Flower, Flame, Mountain, Eye, Feather, Moon, Hammer, Sun, Compass, Unknown,
+    Break, Topple, Daze,
 };
 
 struct ActorStyle {
@@ -703,6 +724,19 @@ void DrawGlyph(HDC dc, int x, int y, ActorStyle style) {
         path({{5, 18}, {9, 5}, {19, 16}, {12, 14}, {5, 18}});
         stroke(9, 6, 12, 14);
         break;
+    case Glyph::Break:
+        path({{11, 4}, {5, 11}, {9, 16}});
+        path({{13, 6}, {18, 11}, {11, 18}});
+        path({{13, 7}, {9, 11}, {13, 12}, {10, 16}});
+        break;
+    case Glyph::Topple:
+        path({{5, 7}, {11, 13}, {17, 7}});
+        stroke(5, 17, 17, 17);
+        break;
+    case Glyph::Daze:
+        path({{11, 3}, {13, 9}, {19, 11}, {13, 13}, {11, 19}, {9, 13},
+            {3, 11}, {9, 9}, {11, 3}});
+        break;
     case Glyph::Unknown:
         oval(5, 5, 18, 18);
         stroke(11, 10, 11, 13);
@@ -841,8 +875,10 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     const auto drawColumn = [&](int columnRight, const wchar_t* text, int top, int bottom, COLORREF color) {
         DrawTextLine(dc, text, {columnRight - 72, top, columnRight, bottom}, DT_RIGHT, color);
     };
-    DrawTextLine(dc, data.showDamage ? L"Party DPS" : L"AI Art Cooldowns",
-        {titleLeft, 0, 220, HeaderHeight}, DT_LEFT, accent);
+    const auto title = !data.showDamage ? L"AI Art Cooldowns" :
+        data.enemyName[0] ? data.enemyName.data() : L"Party DPS";
+    DrawTextLine(dc, title, {titleLeft, 0, right - (data.showDamage && data.started ? 120 : 0), HeaderHeight},
+        DT_LEFT | DT_END_ELLIPSIS, accent);
     const auto stop = data.active ? data.lastHit : data.ended;
     const double elapsed = data.started && stop >= data.started
         ? (std::max)(1.0, (stop - data.started) / 1000.0) : 1.0;
@@ -900,30 +936,32 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
         const int top = data.showDamage ? StatsHeight(data.actorCount, dense) : HeaderHeight;
         Fill(dc, {titleLeft, top, right, top + 1}, track);
         SelectObject(dc, caption);
-        constexpr const wchar_t* labels[]{L"Break", L"Topple", L"Daze"};
         constexpr COLORREF colors[]{RGB(241, 165, 190), RGB(183, 218, 145), RGB(253, 218, 141)};
-        const int columns[]{right - 184, right - 92, right};
+        constexpr Glyph icons[]{Glyph::Break, Glyph::Topple, Glyph::Daze};
+        constexpr int iconStart = 116;
         DrawTextLine(dc, data.showDamage ? L"AI Arts" : L"Companions",
             {titleLeft, top + 2, right, top + CooldownHeaderHeight}, DT_LEFT, muted);
         int y = top + CooldownHeaderHeight;
         for (const auto& ally : data.cooldowns) {
             if (!ally.character) continue;
-            DrawTextLine(dc, CharacterName(ally.character), {titleLeft, y, columns[0] - 94, y + CooldownRowHeight},
+            DrawTextLine(dc, CharacterName(ally.character), {titleLeft, y, iconStart - 8, y + CooldownRowHeight},
                 DT_LEFT | DT_END_ELLIPSIS, light);
             if (std::none_of(ally.seconds.begin(), ally.seconds.end(), [](float seconds) { return seconds >= 0; })) {
-                DrawTextLine(dc, L"No tracked combo Arts", {columns[0] - 90, y, right, y + CooldownRowHeight},
+                DrawTextLine(dc, L"No tracked combo Arts", {iconStart, y, right, y + CooldownRowHeight},
                     DT_LEFT, muted);
             }
+            int x = iconStart;
             for (size_t i = 0; i < ally.seconds.size(); ++i) {
                 const auto seconds = ally.seconds[i];
                 if (seconds < 0) continue;
-                if (seconds == 0) {
-                    swprintf(value, std::size(value), L"%ls Ready", labels[i]);
-                } else {
-                    swprintf(value, std::size(value), L"%ls %.1fs", labels[i], (std::max)(0.1F, seconds));
+                const bool ready = seconds == 0;
+                const auto color = ready ? colors[i] : Blend(track, colors[i], 40);
+                DrawGlyph(dc, x, y - 1, {color, icons[i]});
+                if (!ready) {
+                    swprintf(value, std::size(value), L"%.1fs", (std::max)(0.1F, seconds));
+                    DrawTextLine(dc, value, {x + 24, y, x + 64, y + CooldownRowHeight}, DT_LEFT, damageText);
                 }
-                DrawTextLine(dc, value, {columns[i] - 90, y, columns[i], y + CooldownRowHeight},
-                    DT_LEFT | DT_END_ELLIPSIS, seconds == 0 ? colors[i] : damageText);
+                x += ready ? 27 : 69;
             }
             y += CooldownRowHeight;
         }
@@ -1245,12 +1283,10 @@ void MonadoDpsStart() {
     standalone = Environment(L"MONADO_DPS_STANDALONE") == L"1";
     profileMods = Environment(L"NXRT_FS_MODS");
     if (!standalone && !xc1dePort) {
-        if (profileMods.empty()) return;
+        const auto installed = InstalledPackage();
+        if (installed.empty()) return;
         const auto disabled = L"," + Environment(L"NXRT_MODS_DISABLED") + L",";
-        if (disabled.find(L",Party DPS,") != std::wstring::npos) return;
-        std::error_code error;
-        if (!std::filesystem::is_regular_file(profileMods / DpsPackage / L"cheats/BB7B2F62784F5FAA.txt", error))
-            return;
+        if (disabled.find(L"," + std::wstring(installed) + L",") != std::wstring::npos) return;
     }
     const auto active = ProfileFeatures();
     SetFeatures(active);
@@ -1267,6 +1303,29 @@ void MonadoDpsStart() {
 void MonadoDpsObserveWorld(uint64_t world) {
     if (features.load(std::memory_order_relaxed) && world >= 0x2000000000ULL && world < 0x8000000000ULL)
         observedWorld.store(world, std::memory_order_relaxed);
+}
+
+void MonadoDpsReadingEnemyName(bool reading) {
+    readingEnemyName = reading;
+}
+
+void MonadoDpsEnemyName(Ctx* context) {
+    if (!readingEnemyName || !(features.load(std::memory_order_relaxed) & DamageFeature)) return;
+    // The native target HUD has just resolved its localized BDAT text.
+    const auto world = observedWorld.load(std::memory_order_relaxed);
+    if (!world) return;
+    const auto bytes = Guest<std::array<char, 192>>(context->x[0]);
+    const auto end = std::find(bytes.begin(), bytes.end(), '\0');
+    if (end == bytes.begin() || end == bytes.end() ||
+        std::any_of(bytes.begin(), end, [](unsigned char c) { return c < 32; })) return;
+    std::array<wchar_t, 96> name{};
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(),
+            static_cast<int>(end - bytes.begin()), name.data(), static_cast<int>(name.size() - 1))) return;
+    AcquireSRWLockExclusive(&lock);
+    selectedEnemyName = name;
+    selectedEnemyWorld = world;
+    if (meter.active) meter.enemyName = name;
+    ReleaseSRWLockExclusive(&lock);
 }
 
 void MonadoDpsEncounter(Ctx* context, bool entering) {

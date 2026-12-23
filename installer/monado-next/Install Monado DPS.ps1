@@ -65,10 +65,14 @@ $original = Join-Path $state 'xcde.original.exe'
 $originalMarker = Join-Path $state 'sites-exe.original.sha256'
 $projectRoot = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $cheat = Join-Path $PSScriptRoot 'BB7B2F62784F5FAA.txt'
+$packageName = 'Xeno Combat Tools'
+$legacyName = 'Party DPS'
 $supersededCheatHashes = @(
     '444B09A792D1B0F8E7DDF15C6239B68A8D1189B5CCB8834BE0E8C7141C7BE3B4',
     '561AFAA73D2C1AE8BAB586F5D3A711BDF496BAB65BD9824E5611F0A28BAE5EDC',
-    '055A3167A146DA33957C44346D1BF2F0E458971BAB7D13ECA22E5451DD814811'
+    '055A3167A146DA33957C44346D1BF2F0E458971BAB7D13ECA22E5451DD814811',
+    'A41DC7CD6840E101544306B5FC3C7A343F5EA21B2C3B454797DC4D97259F7F55',
+    'C7D09389174C1E613B3640EA0F3A6EAC8EAFBF371393FE479B7371E5D2748351'
 )
 $baseline = $env:MONADO_NEXT_BASELINE_DIR
 if (!$baseline) { $baseline = Join-Path $package '.local/xcde-baseline' }
@@ -78,6 +82,10 @@ $supportedRuntimeHash = 'DDF3ED4CCF6113666E79F009B2686B98D1F5A81162F1EB8BB80A565
 
 function Hash([string]$path) {
     (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+}
+
+function Test-CurrentCheat([string]$path) {
+    [IO.File]::ReadAllText($path).Replace("`r`n", "`n") -ceq [IO.File]::ReadAllText($cheat).Replace("`r`n", "`n")
 }
 
 function Assert-GameClosed {
@@ -170,13 +178,15 @@ try {
         if ($currentHash -ne $stockHash) { Install-Executable $original }
         if ($currentMarker -ne $stockMarker) { Write-AtomicText $marker "$stockMarker`n" }
         foreach ($installedProfile in @($previous.Profiles)) {
-            $mod = Join-Path $install "monado-data/profiles/$installedProfile/mods/Party DPS"
-            $installedCheat = Join-Path $mod 'cheats/BB7B2F62784F5FAA.txt'
-            if (Test-Path -LiteralPath $installedCheat -PathType Leaf) {
-                $files = @(Get-ChildItem -LiteralPath $mod -File -Force -Recurse)
-                if ($files.Count -eq 1 -and (Hash $installedCheat) -in (@((Hash $cheat)) + $supersededCheatHashes)) {
-                    & $python -X utf8 (Join-Path $package 'tools/local_data.py') $install remove-mod $installedProfile 'Party DPS'
-                    if ($LASTEXITCODE) { throw 'The original EXE is restored, but the registered mod could not be retired.' }
+            foreach ($name in $packageName, $legacyName) {
+                $mod = Join-Path $install "monado-data/profiles/$installedProfile/mods/$name"
+                $installedCheat = Join-Path $mod 'cheats/BB7B2F62784F5FAA.txt'
+                if (Test-Path -LiteralPath $installedCheat -PathType Leaf) {
+                    $files = @(Get-ChildItem -LiteralPath $mod -File -Force -Recurse)
+                    if ($files.Count -eq 1 -and ((Test-CurrentCheat $installedCheat) -or (Hash $installedCheat) -in $supersededCheatHashes)) {
+                        & $python -X utf8 (Join-Path $package 'tools/local_data.py') $install remove-mod $installedProfile $name
+                        if ($LASTEXITCODE) { throw 'The original EXE is restored, but the registered mod could not be retired.' }
+                    }
                 }
             }
         }
@@ -215,17 +225,37 @@ try {
     }
     if (!(Test-Path -LiteralPath $originalMarker)) { Write-AtomicText $originalMarker "$stockMarker`n" }
 
-    $mod = Join-Path $install "monado-data/profiles/$Profile/mods/Party DPS"
+    $modsRoot = Join-Path $install "monado-data/profiles/$Profile/mods"
+    $mod = Join-Path $modsRoot $packageName
+    $legacy = Join-Path $modsRoot $legacyName
     $installedCheat = Join-Path $mod 'cheats/BB7B2F62784F5FAA.txt'
-    $upgradeCheat = $false
-    if (Test-Path -LiteralPath $mod) {
-        if (!(Test-Path -LiteralPath $installedCheat -PathType Leaf)) {
-            throw "The profile already contains a different Party DPS package: $mod"
+    $legacyCheat = Join-Path $legacy 'cheats/BB7B2F62784F5FAA.txt'
+    $selectionFiles = @{}
+    $migrate = Test-Path -LiteralPath $legacy
+    $migrated = $false
+    if ($migrate) {
+        if (Test-Path -LiteralPath $mod) { throw "Both combat meter packages already exist in '$Profile'." }
+        foreach ($path in (Split-Path -Parent $modsRoot), $modsRoot, $legacy, (Split-Path -Parent $legacyCheat), $legacyCheat) {
+            $item = Get-Item -LiteralPath $path
+            if ($item.FullName -ne [IO.Path]::GetFullPath($path) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "The legacy package path could not be verified: $path"
+            }
         }
-        $installedCheatHash = Hash $installedCheat
-        $upgradeCheat = $installedCheatHash -in $supersededCheatHashes
-        if (!$upgradeCheat -and $installedCheatHash -ne (Hash $cheat)) {
-            throw "The profile already contains a different Party DPS package: $mod"
+        if ((Hash $legacyCheat) -notin $supersededCheatHashes) { throw "The legacy package contains an unrecognized cheat file: $legacyCheat" }
+        $priorCheat = [IO.File]::ReadAllText($legacyCheat)
+        foreach ($file in '.cheats_enabled.tsv', '.disabled.txt') {
+            $path = Join-Path $modsRoot $file
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw "The profile selection file is a link: $path"
+                }
+                $selectionFiles[$path] = [IO.File]::ReadAllText($path)
+            }
+        }
+    }
+    if (Test-Path -LiteralPath $mod) {
+        if (!(Test-Path -LiteralPath $installedCheat -PathType Leaf) -or !(Test-CurrentCheat $installedCheat)) {
+            throw "The profile already contains a different package: $mod"
         }
     }
 
@@ -254,13 +284,31 @@ try {
             throw 'The final executable or runtime checksum does not match the installation record.'
         }
         Write-AtomicText $manifest $nextManifest
-        if (!(Test-Path -LiteralPath $mod)) {
-            & $python -X utf8 (Join-Path $package 'tools/local_data.py') $install import-cheats $Profile 'Party DPS' $cheat
-            if ($LASTEXITCODE) { throw 'Monado Next rejected the Party DPS profile entry.' }
-        } elseif ($upgradeCheat) {
+        if ($migrate) {
+            [IO.Directory]::Move($legacy, $mod)
+            $migrated = $true
             Write-AtomicText $installedCheat ([IO.File]::ReadAllText($cheat))
+            foreach ($path in $selectionFiles.Keys) {
+                $text = $selectionFiles[$path]
+                if ([IO.Path]::GetFileName($path) -eq '.disabled.txt') {
+                    $updated = $text -creplace '(?m)^Party DPS(?=\r?$)', $packageName
+                } else {
+                    $updated = $text -creplace '(?m)^Party DPS\tShow Party DPS(?=\r?$)', "$packageName`tShow DPS Meter"
+                    $updated = $updated -creplace '(?m)^Party DPS\tShow AI Art Cooldowns(?=\r?$)', "$packageName`tShow AI Art Cooldown"
+                    $updated = $updated -creplace '(?m)^Party DPS\tKeep visible in menus and cutscenes(?:\r?\n|\r?$)', ''
+                }
+                if ($updated -cne $text) { Write-AtomicText $path $updated }
+            }
+        } elseif (!(Test-Path -LiteralPath $mod)) {
+            & $python -X utf8 (Join-Path $package 'tools/local_data.py') $install import-cheats $Profile $packageName $cheat
+            if ($LASTEXITCODE) { throw 'Monado Next rejected the Xeno Combat Tools profile entry.' }
         }
     } catch {
+        if ($migrated) {
+            Write-AtomicText $installedCheat $priorCheat
+            [IO.Directory]::Move($mod, $legacy)
+            foreach ($path in $selectionFiles.Keys) { Write-AtomicText $path $selectionFiles[$path] }
+        }
         if ($currentHash -ne $meterHash -and (Hash $game) -eq $meterHash) { Install-Executable $priorExecutable }
         if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne $currentMarker) {
             Write-AtomicText $marker "$currentMarker`n"
@@ -272,18 +320,12 @@ try {
         }
         throw
     }
-    $selector = Join-Path (Split-Path -Parent $mod) '.cheats_enabled.tsv'
-    if (Test-Path -LiteralPath $selector -PathType Leaf) {
-        $selection = [IO.File]::ReadAllText($selector)
-        $cleaned = $selection -creplace '(?m)^Party DPS\tKeep visible in menus and cutscenes(?:\r?\n|\r?$)', ''
-        if ($cleaned -cne $selection) { Write-AtomicText $selector $cleaned }
-    }
     $liveSettings = Join-Path $install 'monado-dps.ini'
     $testSettings = Join-Path $projectRoot 'stage/monado-dps.ini'
     if (!(Test-Path -LiteralPath $liveSettings) -and (Test-Path -LiteralPath $testSettings -PathType Leaf)) {
         Write-AtomicText $liveSettings (Get-Content -LiteralPath $testSettings -Raw)
     }
-    Write-Output "Installed in the '$Profile' profile. Use the normal Play button and enable Show Party DPS under F1 > Cheats."
+    Write-Output "Installed in the '$Profile' profile. Use the normal Play button and choose the Xeno Combat Tools options under F1 > Cheats."
     Write-Output "Original executable backup: $original"
 } finally {
     if ($ownsLock) { $lock.ReleaseMutex() }

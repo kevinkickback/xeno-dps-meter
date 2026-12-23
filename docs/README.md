@@ -10,7 +10,7 @@ Supports **Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4** on Windows, with a
 
 1. Close the game and extract the `Xeno-DPS-Meter-*.zip` from the [latest release](https://github.com/kevinkickback/xeno-dps-meter/releases/latest).
 2. Run **Install Party DPS.cmd**, choose your recomp, and select its game folder. Wait for the installer to finish.
-3. Open your usual launcher and play. **Monado Next** users select the profile shown by the installer and enable **F1 → Cheats → Show Party DPS**. **XC1DE NS2 Recomp** users are ready to play.
+3. Open your usual launcher and play. **Monado Next** users select the profile shown by the installer and enable **F1 → Cheats → Show DPS Meter**. **XC1DE NS2 Recomp** users are ready to play.
 
 Choose the folder containing `xcde.exe` for Monado Next or `xc1de_boot.exe` for XC1DE NS2 Recomp. Folder names and drive letters are up to you. If Monado Next’s launcher is separate, the installer may also ask for the folder containing `VERSION` and `tools`.
 
@@ -26,7 +26,9 @@ Each release includes a SHA-256 checksum and GitHub build provenance. With GitHu
 
 The meter hides during game menus and detected cutscenes. Temporary hiding keeps tracking active. Crit % counts positive damage events flagged as critical by the game. Multi-hit Arts can contribute several events. After a battle, the meter keeps the last totals. The fallback can split a fight after a long gap between hits.
 
-**AI Arts** shows the soonest available equipped Break, Topple, and Daze Art for each AI companion. **Ready** means the game’s cooldown reached zero. The AI still chooses when to use the Art, and the target must meet its conditions. On Monado Next, **F1 → Cheats** has separate **Show Party DPS** and **Show AI Art Cooldowns** toggles. The display covers ordinary timed Arts using the game's primary reaction field.
+**AI Arts** shows the soonest available equipped Break, Topple, and Daze Art for each AI companion. Pink is Break, green is Topple, and gold is Daze. Dimmed icons show seconds remaining. A bright icon means the cooldown has reached zero. The AI still chooses when to use the Art, and the target must meet its conditions. On Monado Next, **F1 → Cheats** has separate **Show DPS Meter** and **Show AI Art Cooldown** toggles.
+
+The DPS header follows the enemy named in the game's target HUD during combat and keeps the last name with the fight summary.
 
 ## XC1DE NS2 Recomp
 
@@ -36,6 +38,6 @@ The [XC1DE NS2 Recomp adapter](xc1de.md) keeps the meter available after a rebui
 
 - To remove the meter, close the game and run **Uninstall Party DPS.cmd**. Choose the same recomp and game folder. XC1DE NS2 Recomp rebuilds the stock game with your current cheat selection. Monado Next restores its backed-up executable.
 - If the installer reports missing build files or a mismatched runtime, finish or repair the supported setup using its normal launcher.
-- If the F1 setting is enabled and the meter is missing, check `monado-dps-status.tsv` in the game folder. Confirm **Party DPS** is checked under **Mods & cheats → Installed packages** in the profile you launched. Press **F8** during gameplay to clear a temporary hide.
+- If the F1 setting is enabled and the meter is missing, check `monado-dps-status.tsv` in the game folder. Confirm **Xeno Combat Tools** is checked under **Mods & cheats → Installed packages** in the profile you launched. Press **F8** during gameplay to clear a temporary hide.
 
 Party DPS is an independent add-on distributed under [GPL-3.0-or-later](../LICENSE). It uses battle hooks documented in [Monado Next](https://github.com/danekon1/monado-next) and character rows documented by [Xenoblade Data](https://xenobladedata.github.io/xb1de/bdat/bdat_common/BTL_pclist.html). See the [maintainer proposal](https://github.com/kevinkickback/xeno-dps-meter/blob/main/docs/upstream-proposal.md) for the implementation details and acceptance tests.

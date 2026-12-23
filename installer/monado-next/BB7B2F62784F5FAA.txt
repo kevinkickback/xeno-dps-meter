@@ -1,5 +1,5 @@
-[Show Party DPS]
+[Show DPS Meter]
 40000000 00000000 00000000
 
-[Show AI Art Cooldowns]
+[Show AI Art Cooldown]
 40000000 00000000 00000000

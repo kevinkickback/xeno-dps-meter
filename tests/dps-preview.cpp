@@ -72,10 +72,11 @@ int main() {
         }
         return false;
     };
-    assert(!hasText(134, firstCooldown, 210)); // Reyn has no Break Art.
-    assert(hasText(225, firstCooldown, 303));  // Topple countdown.
-    assert(hasText(318, firstCooldown, 399));  // Daze Ready.
-    assert(hasText(134, firstCooldown + CooldownRowHeight, 210)); // Fiora's Break Ready.
+    assert(hasText(120, firstCooldown, 136));  // First icon packs beside the name.
+    assert(hasText(140, firstCooldown, 180));  // Topple countdown.
+    assert(hasText(188, firstCooldown, 211));  // Daze Ready.
+    assert(hasText(120, firstCooldown + CooldownRowHeight, 136)); // Fiora's Break Ready.
+    assert(!hasText(140, firstCooldown + CooldownRowHeight, 180)); // Ready icon has no timer.
     BITMAPFILEHEADER file{};
     file.bfType = 0x4d42;
     file.bfOffBits = sizeof(file) + sizeof(dib);

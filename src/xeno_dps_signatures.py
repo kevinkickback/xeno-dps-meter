@@ -5,7 +5,20 @@ from nxrecomp.nso import nso_info
 
 BUILD_ID = "bb7b2f62784f5faa1282aa5f5c61ef168763dcd7000000000000000000000000"
 COOLDOWN_UPDATE = "  c->x[30] = 0x71004d9668ULL; f_71004d9120(c);"
+ENEMY_NAME_EDITS = {}
+for address in (0x2f4860, 0x2f4c70):
+    call = f"  c->x[30] = 0x7100{address:06x}ULL; f_710021e490(c);"
+    ENEMY_NAME_EDITS[call] = (
+        "  MonadoDpsReadingEnemyName(true);\n" + call + "\n  MonadoDpsReadingEnemyName(false);"
+    )
+localized_name = "  c->x[30] = 0x7100607d40ULL; f_710057ec30(c);"
+ENEMY_NAME_EDITS[localized_name] = localized_name + "\n  MonadoDpsEnemyName(c);"
 GUEST_SIGNATURES = {
+    # The two native target-name callers and the renderer's localized-text lookup.
+    0x2f4848: '9230fa97e1230079e1230091e00700f9e00314aa0da7fc97',
+    0x2f4c54: '8f2ffa97e1330079e1430091e00b00f9f7430091e00314aa09a6fc97',
+    0x21e4a0: '280040f9e80100b4000040f9f30301aad09d0f94813e0090214c29916da10f94000100b4db9d0f94',
+    0x607d30: 'f70300aae00316aae103152abddbfd97282e00f0e10300aa080544f9',
     # Companion recast hook, Arts schema, and native timer consumption.
     0x4d9654: 'f40300aa42fdff97e00314aae10313aaaffeff97880240f9',
     0x4d9440: 'e00314aae10315aae20313aae3079f1ab0eaff97880240f9',
