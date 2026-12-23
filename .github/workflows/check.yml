@@ -1,0 +1,37 @@
+name: Pull request checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-package:
+    name: Windows package and installer syntax
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the proposed change
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test the source ZIP
+        shell: powershell
+        run: |
+          $archive = python tools/package.py --version 0.0.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m zipfile -t $archive
+          exit $LASTEXITCODE
+      - name: Parse the Windows PowerShell installers
+        shell: powershell
+        run: |
+          foreach ($script in Get-ChildItem installer -Recurse -Filter '*.ps1') {
+            $tokens = $null
+            $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors) {
+              $errors | Out-String | Write-Error
+              exit 1
+            }
+          }
