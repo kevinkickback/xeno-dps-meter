@@ -1,10 +1,20 @@
+<div align="center">
+
 # Xeno Combat Tools
 
-Xeno Combat Tools adds a party damage meter and companion Art cooldowns to Xenoblade Chronicles: Definitive Edition on Windows.
+**A party damage meter and companion Art cooldowns for Xenoblade Chronicles: Definitive Edition on Windows**
 
-![The DPS meter with sample fight data for Shulk, Melia, and Reyn and combo readiness for Shulk and Melia](images/dps-meter.png)
+![The DPS meter with sample fight data and Shulk's Daze on cooldown](images/dps-meter.png)
 
-## Install
+</div>
+
+## ✨ Features
+
+- Compare each party member’s DPS, crit rate, biggest hit, and total damage.
+- See when companions have Break, Topple, and Daze Arts ready. The cooldown section also flags Arts that need setup or only have a chance to work.
+- Review your last fight after combat ends. The meter keeps the enemy’s name with the results.
+
+## 🚀 Getting Started
 
 Supports **Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4** with a completed **Nintendo Switch 2 Edition 2.0.0** setup.
 
@@ -16,13 +26,7 @@ Custom folder names and drive letters work. If Monado Next’s launcher is in a 
 
 To upgrade, run the new installer with the game closed. For Monado Next, select your existing meter profile in the launcher first so the installer can carry over its saved toggle. Both installers keep the meter’s saved position.
 
-## In battle
-
-- Compare each party member’s DPS, crit rate, biggest hit, and total damage.
-- See when companions have Break, Topple, and Daze Arts ready. The cooldown section also flags Arts that need setup or only have a chance to work.
-- Review your last fight after combat ends. The meter keeps the enemy’s name with the results.
-
-## Controls
+## 🎮 Controls
 
 | Action | Keyboard | Controller |
 |---|---|---|
@@ -32,15 +36,17 @@ To upgrade, run the new installer with the game closed. For Monado Next, select 
 
 The meter defaults to the bottom-left corner and remembers where you move it. It hides in menus and detected cutscenes. Temporarily hiding the meter keeps tracking active. When the game’s battle-end signal is unavailable, a long gap between damage events can split an encounter.
 
-## Uninstall or troubleshoot
+## 🛠️ Help
 
 - To remove the overlay, close the game and run **Uninstall Xeno Combat Tools.cmd**. Choose the same recomp and game folder. XC1DE NS2 Recomp rebuilds the stock game with your current cheat selection. Monado Next restores its backed-up executable.
 - If the installer reports missing build files or a mismatched runtime, finish or repair the supported setup using its normal launcher.
 - If the meter is missing, press **F8** during gameplay to clear a temporary hide. On Monado Next, confirm **Xeno Combat Tools** is checked under **Mods & cheats → Installed packages** in the active profile.
 - XC1DE NS2 Recomp keeps the meter linked when its setup rebuilds the game. Reinstall the updated meter if a Monado Next rebuild restores its stock executable. [XC1DE guide](xc1de.md) · [Monado Next guide](monado-next.md)
 
-## Release verification
+## 📦 Release Verification
 
 Each release includes a SHA-256 checksum and GitHub build provenance. To verify the ZIP with GitHub CLI, run `gh attestation verify <downloaded-zip> --repo kevinkickback/xeno-dps-meter`.
+
+## 📄 License
 
 Xeno Combat Tools is an independent add-on. [GPL-3.0-or-later](../LICENSE) · [Monado Next battle hooks](https://github.com/danekon1/monado-next) · [Xenoblade Data character rows](https://xenobladedata.github.io/xb1de/bdat/bdat_common/BTL_pclist.html)
