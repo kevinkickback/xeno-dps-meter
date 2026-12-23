@@ -81,7 +81,7 @@ int main() {
     constexpr uint64_t base = 0x7210000000ULL;
     constexpr uint64_t global = 0x7100bd0000ULL;
     for (const auto address : {base, global}) {
-        if (!VirtualAlloc(reinterpret_cast<void*>(address), 0x10000,
+        if (!VirtualAlloc(reinterpret_cast<void*>(address), 0x30000,
                           MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) {
             std::fprintf(stderr, "Unable to reserve synthetic guest memory (%lu)\n", GetLastError());
             return 1;
@@ -284,11 +284,36 @@ int main() {
     MonadoDpsCompanionCooldowns(&cooldownContext);
     const auto cooldowns = Snapshot().cooldowns;
     assert(cooldowns[0].character == 2 && cooldowns[1].character == 0);
-    assert((cooldowns[0].seconds == std::array<float, 3>{-1, 2.25F, 0}));
+    assert(cooldowns[0].combos[0].equipped == 0);
+    assert((cooldowns[0].combos[1] == ComboCooldown{2.25F, 3, 0, ComboState::Cooling}));
+    assert((cooldowns[0].combos[2] == ComboCooldown{0, 1, 1, ComboState::Ready}));
     std::array<EquippedArt, 9> shulk{};
     shulk[0] = EquippedArt{.id = 2, .reaction = 18, .equipped = 1, .flags = 12};
     shulk[1] = EquippedArt{.id = 18, .remaining = 0, .total = 30, .reaction = 18, .equipped = 1, .flags = 4};
-    assert((EarliestComboArts(shulk) == std::array<float, 3>{0, -1, -1}));
+    assert((SummarizeComboArts(shulk, false)[0] == ComboCooldown{0, 1, 1, ComboState::Ready}));
+    shulk[2] = EquippedArt{.id = 15, .remaining = 2, .total = 15, .reaction = 18, .equipped = 1};
+    const auto duplicate = SummarizeComboArts(shulk, false)[0];
+    wchar_t label[48]{};
+    FormatComboLabel(label, duplicate);
+    assert(std::wstring_view(label) == L"1/2 ready");
+    FormatComboLabel(label, cooldowns[0].combos[2]);
+    assert(!*label); // A single ready Art gets an icon only.
+    std::array<EquippedArt, 9> dunban{};
+    dunban[1] = EquippedArt{.id = 46, .total = 8, .equipped = 1};
+    dunban[2] = EquippedArt{.id = 50, .remaining = 6, .total = 20, .reaction = 16, .equipped = 1};
+    dunban[3] = EquippedArt{.id = 59, .total = 120, .equipped = 1};
+    const auto dunbanCombos = SummarizeComboArts(dunban, false);
+    assert(dunbanCombos[0].state == ComboState::NeedsSetup);
+    assert((dunbanCombos[1] == ComboCooldown{6, 2, 0, ComboState::Cooling}));
+    assert(SummarizeComboArts(dunban, true)[0].state == ComboState::Ready);
+    std::array<EquippedArt, 9> riki{};
+    riki[1] = EquippedArt{.id = 86, .total = 60, .reaction = 227, .equipped = 1};
+    const auto rolyPoly = SummarizeComboArts(riki, false)[1];
+    assert((rolyPoly == ComboCooldown{0, 1, 0, ComboState::Chance}));
+    FormatComboLabel(label, rolyPoly);
+    assert(std::wstring_view(label) == L"Chance");
+    riki[1].remaining = 3;
+    assert(SummarizeComboArts(riki, false)[1].state == ComboState::Cooling);
     const int oneCooldownRow = CooldownHeaderHeight + CooldownRowHeight + 5;
     assert(PanelHeight(3, false, true, cooldowns) == OverlayPixels(
         StatsHeight(3, false) + FooterHeight + oneCooldownRow));
@@ -316,7 +341,27 @@ int main() {
     assert(latestCooldowns[0].character == 2);
     Put(formationAddress, std::array<uint16_t, 3>{1, 2, 4});
     latestCooldowns[0].sampledAt = GetTickCount64() - 501;
-    assert(Snapshot().cooldowns[0].seconds == cooldowns[0].seconds);
+    assert(Snapshot().cooldowns[0].combos == cooldowns[0].combos);
+    Put(formationAddress, std::array<uint16_t, 3>{1, 7, 4});
+    Put<uint32_t>(battle + 8, 7);
+    std::array<EquippedArt, 9> melia{};
+    melia[1] = EquippedArt{.id = 107, .total = 25, .reaction = 4, .equipped = 1};
+    melia[2] = EquippedArt{.id = 115, .total = 40, .equipped = 1};
+    Put(battle + 0x190 + 0x480, melia);
+    MonadoDpsCompanionCooldowns(&cooldownContext);
+    auto topple = Snapshot().cooldowns[0].combos[1];
+    assert((topple == ComboCooldown{0, 1, 0, ComboState::NeedsSetup}));
+    FormatComboLabel(label, topple);
+    assert(std::wstring_view(label) == L"Needs setup");
+    constexpr uint64_t meliaStatusWord = formationAddress + 6 * 0x3488 + 0x1f8 + 6 * 4;
+    Put<uint32_t>(meliaStatusWord, 2);
+    latestCooldowns[0].sampledAt = GetTickCount64() - 100;
+    MonadoDpsCompanionCooldowns(&cooldownContext);
+    assert((Snapshot().cooldowns[0].combos[1] == ComboCooldown{0, 1, 1, ComboState::Ready}));
+    Put<uint32_t>(meliaStatusWord, 0);
+    latestCooldowns[0].sampledAt = GetTickCount64() - 100;
+    MonadoDpsCompanionCooldowns(&cooldownContext);
+    assert(Snapshot().cooldowns[0].combos[1].state == ComboState::NeedsSetup);
     MonadoDpsObserveWorld(world + 0x10000);
     assert(!Snapshot().cooldowns[0].character);
     std::puts("PASS: controller input, placement, visibility, damage stats, and companion recast snapshots");

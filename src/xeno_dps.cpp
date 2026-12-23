@@ -34,11 +34,23 @@ constexpr LONG DefaultY = -1;
 constexpr LONG DefaultInset = 16;
 wchar_t settingsFile[MAX_PATH]{};
 
+// Ordered by which Art best represents a combo type in the overlay.
+enum class ComboState { Ready, Chance, Cooling, NeedsSetup, Restricted, CoolingRestricted, None };
+
+struct ComboCooldown {
+    float seconds = -1;
+    unsigned equipped = 0;
+    unsigned ready = 0;
+    ComboState state = ComboState::None;
+    const wchar_t* requirement = nullptr;
+    bool operator==(const ComboCooldown&) const = default;
+};
+
 struct CompanionCooldowns {
     uint64_t world = 0;
     ULONGLONG sampledAt = 0;
     uint16_t character = 0;
-    std::array<float, 3> seconds{-1, -1, -1};
+    std::array<ComboCooldown, 3> combos{};
     std::array<uint16_t, 9> equippedArts{};
 };
 
@@ -353,8 +365,18 @@ struct EquippedArt {
 };
 static_assert(sizeof(EquippedArt) == 0x80);
 
-std::array<float, 3> EarliestComboArts(const std::array<EquippedArt, 9>& arts) {
-    std::array<float, 3> seconds{-1, -1, -1};
+bool ComboSetupActive(uint64_t world, uint16_t character) {
+    // The Art condition at 4F4384 checks status 193 through the playable
+    // actor's 4D52A0 accessor. Follow its saved party record and bitset reads.
+    const auto save = WorldModule(world, 0x7100BD0C30ULL);
+    if (!save || !character) return false;
+    constexpr unsigned status = 193;
+    const auto statuses = save + 0x1545e0 + 0x50 + (character - 1) * 0x3488 + 0x1a8;
+    return (Guest<uint32_t>(statuses + (status / 32) * 4) & (1u << (status % 32))) != 0;
+}
+
+std::array<ComboCooldown, 3> SummarizeComboArts(const std::array<EquippedArt, 9>& arts, bool comboSetup) {
+    std::array<ComboCooldown, 3> combos{};
     // BTL_bufflist rows for Break, Topple, and Daze. Slot 0 is the Talent Art.
     constexpr uint16_t reactions[]{18, 16, 15};
     for (size_t i = 1; i < arts.size(); ++i) {
@@ -364,12 +386,36 @@ std::array<float, 3> EarliestComboArts(const std::array<EquippedArt, 9>& arts) {
         if (!art.id || !art.equipped) continue;
         if (!std::isfinite(art.remaining) || !std::isfinite(art.total) ||
             art.total <= 0 || art.total > 300 || art.remaining < 0 || art.remaining > 300) continue;
-        for (size_t j = 0; j < seconds.size(); ++j) {
-            if (art.reaction == reactions[j] && (seconds[j] < 0 || art.remaining < seconds[j]))
-                seconds[j] = art.remaining;
+        uint16_t reaction = art.reaction;
+        bool needsSetup = false;
+        bool chance = false;
+        const wchar_t* requirement = nullptr;
+        // pc_arts rows whose combo effect or extra gate is outside st_type.
+        switch (art.id) {
+        case 46: reaction = 18; needsSetup = !comboSetup; break; // Electric Gutbuster
+        case 58: reaction = 15; requirement = L"Aura"; break; // Thunder
+        case 59: reaction = 16; requirement = L"Final blow"; break; // Demon Slayer
+        case 86: reaction = 16; chance = true; break; // Roly-Poly, alternate outcome
+        case 115: reaction = 16; needsSetup = !comboSetup; break; // Starlight Kick
+        case 137: reaction = 15; requirement = L"Mechon"; break; // Mag Storm
+        case 143: reaction = 16; requirement = L"Tension"; break; // Final Cross
+        }
+        const auto match = std::find(std::begin(reactions), std::end(reactions), reaction);
+        if (match == std::end(reactions)) continue;
+        auto& group = combos[match - std::begin(reactions)];
+        ++group.equipped;
+        const bool restricted = needsSetup || requirement;
+        const auto state = art.remaining > 0 ? (restricted ? ComboState::CoolingRestricted : ComboState::Cooling) :
+            needsSetup ? ComboState::NeedsSetup : requirement ? ComboState::Restricted :
+            chance ? ComboState::Chance : ComboState::Ready;
+        if (state == ComboState::Ready) ++group.ready;
+        if (state < group.state || (state == group.state && art.remaining < group.seconds)) {
+            group.state = state;
+            group.seconds = art.remaining;
+            group.requirement = requirement;
         }
     }
-    return seconds;
+    return combos;
 }
 
 uint16_t CharacterRow(Ctx* context, bool direct) {
@@ -540,6 +586,28 @@ Meter Snapshot() {
 void DrawTextLine(HDC dc, const wchar_t* value, RECT rect, UINT flags, COLORREF color) {
     SetTextColor(dc, color);
     DrawTextW(dc, value, -1, &rect, flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+}
+
+void FormatComboLabel(wchar_t (&label)[48], const ComboCooldown& combo) {
+    const wchar_t* state = L"";
+    wchar_t timer[16]{};
+    switch (combo.state) {
+    case ComboState::Cooling:
+    case ComboState::CoolingRestricted:
+        swprintf(timer, std::size(timer), L"%.1fs", (std::max)(0.1F, combo.seconds));
+        state = timer;
+        break;
+    case ComboState::NeedsSetup: state = L"Needs setup"; break;
+    case ComboState::Restricted: state = combo.requirement; break;
+    case ComboState::Chance: state = L"Chance"; break;
+    case ComboState::Ready:
+    case ComboState::None: break;
+    }
+    if (combo.equipped > 1)
+        swprintf(label, std::size(label), L"%ls%ls%u/%u ready", state, *state ? L" · " : L"",
+            combo.ready, combo.equipped);
+    else
+        swprintf(label, std::size(label), L"%ls", state);
 }
 
 enum class ComboGlyph { Break, Topple, Daze };
@@ -967,31 +1035,48 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
             const int iconStart = nameLeft + nameSize.cx + 3;
             DrawCharacterDot(dc, y, y + CooldownRowHeight, CharacterColor(ally.character));
             DrawTextLine(dc, name, {nameLeft, y, iconStart, y + CooldownRowHeight}, DT_LEFT, light);
-            if (std::none_of(ally.seconds.begin(), ally.seconds.end(), [](float seconds) { return seconds >= 0; })) {
+            if (std::none_of(ally.combos.begin(), ally.combos.end(), [](const auto& combo) { return combo.equipped; })) {
                 DrawTextLine(dc, L"No tracked combo Arts", {iconStart, y, right, y + CooldownRowHeight},
                     DT_LEFT, muted);
             }
             int x = iconStart;
-            for (size_t i = 0; i < ally.seconds.size(); ++i) {
-                const auto seconds = ally.seconds[i];
-                if (seconds < 0) continue;
-                const bool ready = seconds == 0;
-                const auto color = ready ? colors[i] : Blend(track, colors[i], 40);
+            for (size_t i = 0; i < ally.combos.size(); ++i) {
+                const auto& combo = ally.combos[i];
+                if (!combo.equipped) continue;
+                const bool bright = combo.state == ComboState::Ready || combo.state == ComboState::Chance;
+                const auto color = bright ? colors[i] : Blend(track, colors[i], 40);
                 const int iconY = y + (CooldownRowHeight - CooldownIconSize) / 2;
                 if (statusIcons.loaded)
                     DrawSquareBitmap(dc, x, iconY, CooldownIconSize, StatusSize, StatusSize,
-                        (ready ? statusIcons.ready[i] : statusIcons.cooling[i]).data());
+                        (bright ? statusIcons.ready[i] : statusIcons.cooling[i]).data());
                 else
                     DrawFallbackComboGlyph(dc, x, iconY, icons[i], color, CooldownIconSize);
                 x += CooldownIconSize;
-                if (!ready) {
-                    swprintf(value, std::size(value), L"%.1fs", (std::max)(0.1F, seconds));
-                    SIZE timerSize{};
-                    GetTextExtentPoint32W(dc, value, static_cast<int>(std::wcslen(value)), &timerSize);
-                    DrawTextLine(dc, value, {x, y, x + timerSize.cx + 2, y + CooldownRowHeight}, DT_LEFT, damageText);
-                    x += timerSize.cx;
+                wchar_t label[48]{};
+                FormatComboLabel(label, combo);
+                if (*label) {
+                    SelectObject(dc, caption);
+                    SIZE labelSize{};
+                    GetTextExtentPoint32W(dc, label, static_cast<int>(std::wcslen(label)), &labelSize);
+                    const int labelEnd = (std::min)(right, x + static_cast<int>(labelSize.cx) + 8);
+                    const bool timerOnly = combo.equipped == 1 &&
+                        (combo.state == ComboState::Cooling || combo.state == ComboState::CoolingRestricted);
+                    const auto labelColor = combo.state == ComboState::Chance ? gold :
+                        combo.state == ComboState::Ready ? RGB(190, 219, 162) : damageText;
+                    if (!timerOnly && labelEnd > x + 8) {
+                        const auto brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+                        const auto pen = SelectObject(dc, GetStockObject(NULL_PEN));
+                        SetDCBrushColor(dc, Blend(PanelBackground, labelColor, 13));
+                        RoundRect(dc, x, y + 5, labelEnd, y + CooldownRowHeight - 5, 8, 8);
+                        SelectObject(dc, pen);
+                        SelectObject(dc, brush);
+                    }
+                    DrawTextLine(dc, label, {x + 4, y, labelEnd - 4, y + CooldownRowHeight},
+                        DT_LEFT | DT_END_ELLIPSIS, labelColor);
+                    SelectObject(dc, font);
+                    x = labelEnd;
                 }
-                x += 5;
+                x += 6;
             }
             y += CooldownRowHeight;
         }
@@ -1269,7 +1354,8 @@ void MonadoDpsCompanionCooldowns(Ctx* context) {
     const auto bank = Guest<int32_t>(battle + 0x0c);
     if (bank < 0 || bank > 1) return;
     const auto arts = Guest<std::array<EquippedArt, 9>>(battle + 0x190 + bank * 0x480);
-    CompanionCooldowns sample{world, now, static_cast<uint16_t>(row), EarliestComboArts(arts)};
+    const auto character = static_cast<uint16_t>(row);
+    CompanionCooldowns sample{world, now, character, SummarizeComboArts(arts, ComboSetupActive(world, character))};
     for (size_t i = 0; i < arts.size(); ++i) if (arts[i].equipped) sample.equippedArts[i] = arts[i].id;
     if (std::none_of(sample.equippedArts.begin(), sample.equippedArts.end(), [](auto id) { return id != 0; })) return;
     AcquireSRWLockExclusive(&lock);
@@ -1282,7 +1368,7 @@ void MonadoDpsCompanionCooldowns(Ctx* context) {
     if (changedPalette) {
         char details[384]{};
         int written = std::snprintf(details, sizeof(details), "row=%u bank=%d break=%.1f topple=%.1f daze=%.1f arts=",
-            static_cast<unsigned>(row), bank, sample.seconds[0], sample.seconds[1], sample.seconds[2]);
+            static_cast<unsigned>(row), bank, sample.combos[0].seconds, sample.combos[1].seconds, sample.combos[2].seconds);
         for (size_t i = 0; i < arts.size() && written > 0 && written < static_cast<int>(sizeof(details)); ++i) {
             const auto& art = arts[i];
             if (!sample.equippedArts[i]) continue;

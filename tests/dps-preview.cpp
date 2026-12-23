@@ -44,9 +44,10 @@ int main(int argc, char** argv) {
     demo.actorCount = 3;
     demo.actors[0].damage = 55267;
     demo.cooldowns[0].character = 2;
-    demo.cooldowns[0].seconds = {-1, 3.2F, 0};
+    demo.cooldowns[0].combos[1] = {3.2F, 1, 0, ComboState::Cooling};
+    demo.cooldowns[0].combos[2] = {0, 1, 1, ComboState::Ready};
     demo.cooldowns[1].character = 3;
-    demo.cooldowns[1].seconds = {0, -1, -1};
+    demo.cooldowns[1].combos[0] = {0, 1, 1, ComboState::Ready};
     const int height = PanelHeight(demo.actorCount, false, false, demo.cooldowns);
     BITMAPINFO info{};
     auto& dib = info.bmiHeader;
