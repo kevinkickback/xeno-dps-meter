@@ -125,6 +125,11 @@ function Install-Executable([string]$source) {
     }
 }
 
+function Invoke-RollbackStep([string]$label, [scriptblock]$action, [Collections.Generic.List[string]]$failures) {
+    try { & $action }
+    catch { $failures.Add(("{0}: {1}" -f $label, $_.Exception.Message)) }
+}
+
 $lock = [Threading.Mutex]::new($false, 'Local\MonadoNextPartyDpsInstaller')
 $ownsLock = $false
 try {
@@ -233,6 +238,7 @@ try {
     $installedCheat = Join-Path $mod 'cheats/BB7B2F62784F5FAA.txt'
     $legacyCheat = Join-Path $legacy 'cheats/BB7B2F62784F5FAA.txt'
     $selectionFiles = @{}
+    $changedSelections = [Collections.Generic.List[string]]::new()
     $migrate = Test-Path -LiteralPath $legacy
     $migrated = $false
     $upgrade = $false
@@ -315,30 +321,47 @@ try {
                         $updated = $updated -creplace '(?m)^Party DPS\tKeep visible in menus and cutscenes(?:\r?\n|\r?$)', ''
                     }
                 }
-                if ($updated -cne $text) { Write-AtomicText $path $updated }
+                if ($updated -cne $text) {
+                    Write-AtomicText $path $updated
+                    $changedSelections.Add($path)
+                }
             }
         } elseif (!(Test-Path -LiteralPath $mod)) {
             & $python -X utf8 (Join-Path $package 'tools/local_data.py') $install import-cheats $Profile $packageName $cheat
             if ($LASTEXITCODE) { throw 'Monado Next rejected the Xeno Combat Tools profile entry.' }
         }
     } catch {
-        if ($cheatReplaced) { Write-AtomicText $installedCheat $priorCheat }
-        if ($migrated) {
-            [IO.Directory]::Move($mod, $legacy)
-        }
+        $installError = $_
+        $rollbackErrors = [Collections.Generic.List[string]]::new()
         if ($cheatReplaced) {
-            foreach ($path in $selectionFiles.Keys) { Write-AtomicText $path $selectionFiles[$path] }
+            Invoke-RollbackStep 'Cheat file' { Write-AtomicText $installedCheat $priorCheat } $rollbackErrors
         }
-        if ($currentHash -ne $meterHash -and (Hash $game) -eq $meterHash) { Install-Executable $priorExecutable }
-        if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne $currentMarker) {
-            Write-AtomicText $marker "$currentMarker`n"
+        if ($migrated) {
+            Invoke-RollbackStep 'Package folder' { [IO.Directory]::Move($mod, $legacy) } $rollbackErrors
         }
-        if ($priorManifest) {
-            Write-AtomicText $manifest $priorManifest
-        } elseif (Test-Path -LiteralPath $manifest -PathType Leaf) {
-            Remove-Item -LiteralPath $manifest
+        foreach ($path in $changedSelections) {
+            Invoke-RollbackStep "Profile selection $path" { Write-AtomicText $path $selectionFiles[$path] } $rollbackErrors
         }
-        throw
+        Invoke-RollbackStep 'Executable' {
+            if ($currentHash -ne $meterHash -and (Hash $game) -eq $meterHash) { Install-Executable $priorExecutable }
+        } $rollbackErrors
+        Invoke-RollbackStep 'Launcher hook marker' {
+            if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne $currentMarker) {
+                Write-AtomicText $marker "$currentMarker`n"
+            }
+        } $rollbackErrors
+        Invoke-RollbackStep 'Installation manifest' {
+            if ($priorManifest) {
+                Write-AtomicText $manifest $priorManifest
+            } elseif (Test-Path -LiteralPath $manifest -PathType Leaf) {
+                Remove-Item -LiteralPath $manifest
+            }
+        } $rollbackErrors
+        if ($rollbackErrors.Count) {
+            throw ("{0}`nRollback could not restore:`n{1}" -f $installError.Exception.Message,
+                ($rollbackErrors -join "`n"))
+        }
+        throw $installError
     }
     $liveSettings = Join-Path $install 'monado-dps.ini'
     $testSettings = Join-Path $projectRoot 'stage/monado-dps.ini'

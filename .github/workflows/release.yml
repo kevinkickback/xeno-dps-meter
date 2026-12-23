@@ -48,7 +48,7 @@ jobs:
           Xeno Combat Tools supports Monado Next 0.1.7 and XC1DE NS2 Recomp 0.0.4 on Windows with Xenoblade Chronicles: Definitive Edition – Nintendo Switch 2 Edition 2.0.0.
 
           - Combo Arts Cooldowns shows companion Break, Topple, and Daze readiness, including duplicate-Art counts, setup requirements, and chance-based effects.
-          - The DPS header follows the selected enemy and keeps its name in the last-fight summary.
+          - The DPS header follows the selected enemy during combat and keeps its name in the last-fight summary.
           - The updated panel defaults to the bottom-left corner. Upgrades keep existing saved positions.
 
           Download the Xeno Combat Tools ZIP below, extract it, and run **Install Xeno Combat Tools.cmd**.
