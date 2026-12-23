@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from xeno_dps_signatures import GUEST_SIGNATURES, verify_main
+from xeno_dps_signatures import COOLDOWN_UPDATE, ENEMY_NAME_EDITS, GUEST_SIGNATURES, verify_main
 
 
 SOURCE = Path(__file__).with_name("xeno_dps_meter.cpp")
@@ -38,6 +38,9 @@ void MonadoDpsEncounter(Ctx*, bool);
 void MonadoDpsBattleResult();
 void MonadoDpsObserveWorld(uint64_t);
 void MonadoDpsController(Ctx*);
+void MonadoDpsCompanionCooldowns(Ctx*);
+void MonadoDpsReadingEnemyName(bool);
+void MonadoDpsEnemyName(Ctx*);
 """
 
 
@@ -82,6 +85,8 @@ def check_main(install):
 
 def edits():
     result = {
+        **ENEMY_NAME_EDITS,
+        COOLDOWN_UPDATE: COOLDOWN_UPDATE + "\n  MonadoDpsCompanionCooldowns(c);",
         DIRECT: "  MonadoDpsDamage(c, true);\n" + DIRECT,
         LINKED: "  MonadoDpsDamage(c, false);\n" + LINKED,
         WORLD: WORLD + "\n  MonadoDpsObserveWorld(c->x[8]);",

@@ -6,7 +6,7 @@ template<typename T> void Put(uint64_t address, T value) {
 }
 
 int main() {
-    assert(!ProfileEnabled());
+    assert(!ProfileFeatures());
     profileMods = std::filesystem::temp_directory_path() /
         ("monado-dps-profile-check-" + std::to_string(GetCurrentProcessId()));
     assert(std::filesystem::create_directory(profileMods));
@@ -15,34 +15,46 @@ int main() {
     const auto selector = profileMods / L".cheats_enabled.tsv";
     const auto disabledMods = profileMods / L".disabled.txt";
     const auto cheatFile = cheatDir / L"BB7B2F62784F5FAA.txt";
-    std::ofstream(selector) << "Other Mod\tShow Party DPS\n";
-    assert(!ProfileEnabled());
-    std::ofstream(cheatFile) << "[Show Party DPS]\n40000000 00000000 00000000\n";
-    assert(!ProfileEnabled());
-    std::ofstream(selector, std::ios::binary) << "\xef\xbb\xbf" "Party DPS\tShow Party DPS\r\n";
-    assert(ProfileEnabled());
-    std::ofstream(disabledMods) << "Party DPS\n";
-    assert(!ProfileEnabled());
+    std::ofstream(selector) << "Other Mod\tShow DPS Meter\n";
+    assert(!ProfileFeatures());
+    std::ofstream(cheatFile) << "[Show DPS Meter]\n40000000 00000000 00000000\n";
+    assert(!ProfileFeatures());
+    std::ofstream(selector, std::ios::binary) << "\xef\xbb\xbf" "Xeno Combat Tools\tShow DPS Meter\r\n";
+    assert(ProfileFeatures() == DamageFeature);
+    std::ofstream(selector) << "Xeno Combat Tools\tShow AI Art Cooldown\n";
+    assert(ProfileFeatures() == CooldownFeature);
+    std::ofstream(selector) << "Xeno Combat Tools\tShow Combo Arts Cooldowns\n";
+    assert(ProfileFeatures() == CooldownFeature);
+    std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tShow DPS Meter\n";
+    assert(ProfileFeatures() == (DamageFeature | CooldownFeature));
+    std::ofstream(disabledMods) << "Xeno Combat Tools\n";
+    assert(!ProfileFeatures());
     std::filesystem::remove(disabledMods);
-    assert(ProfileEnabled());
+    assert(ProfileFeatures());
     std::filesystem::remove(selector);
-    assert(!ProfileEnabled());
+    assert(!ProfileFeatures());
     std::filesystem::remove(cheatFile);
     std::filesystem::remove(cheatDir);
     std::filesystem::remove(cheatDir.parent_path());
     std::filesystem::remove(profileMods);
     profileMods.clear();
     standalone = true;
-    assert(ProfileEnabled());
-    SetRecording(true);
+    assert(ProfileFeatures());
+    SetFeatures(DamageFeature | CooldownFeature);
     const RECT view{0, 0, 2560, 1440};
-    const POINT place = PanelOffset({DefaultX, DefaultY}, view, PanelHeight(3, false, false));
-    assert(place.x == 1786 && place.y == 40);
+    const int height = PanelHeight(3, false, false);
+    const POINT place = PanelOffset({DefaultX, DefaultY}, view, height);
+    assert(place.x == 16 && place.y + height == view.bottom - 16);
+    const int tallerHeight = PanelHeight(3, false, true);
+    const POINT taller = PanelOffset({DefaultX, DefaultY}, view, tallerHeight);
+    assert(taller.x == place.x && taller.y + tallerHeight == place.y + height);
+    const POINT clipped = PanelOffset({DefaultX, DefaultY}, {0, 320, 180}, height);
+    assert(clipped.x == 0 && clipped.y == 0);
     const POINT custom = PanelOffset({700, 91}, view, PanelHeight(3, false, true));
     assert(custom.x + PanelWidth == 700 + SavedPositionWidth && custom.y == 91);
-    const POINT configured = PanelOffset({1874, 40}, view, PanelHeight(3, false, false));
-    assert(configured.x == place.x && configured.y == place.y);
-    assert(PanelWidth == 416 && PanelHeight(3, false, false) == 157);
+    const POINT configured = PanelOffset({187, 1128}, view, height);
+    assert(configured.x == 16 && configured.y == 1128);
+    assert(PanelWidth == 499 && PanelHeight(3, false, false) == 188);
 
     ControllerShortcuts pad;
     constexpr uint64_t otherButton = 1ULL << 7;
@@ -69,7 +81,7 @@ int main() {
     constexpr uint64_t base = 0x7210000000ULL;
     constexpr uint64_t global = 0x7100bd0000ULL;
     for (const auto address : {base, global}) {
-        if (!VirtualAlloc(reinterpret_cast<void*>(address), 0x10000,
+        if (!VirtualAlloc(reinterpret_cast<void*>(address), 0x30000,
                           MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) {
             std::fprintf(stderr, "Unable to reserve synthetic guest memory (%lu)\n", GetLastError());
             return 1;
@@ -233,5 +245,135 @@ int main() {
     Put(runner + 0x70, runner + 0x70);
     assert(ReadHudState(true) == HudState::Gameplay);
     assert(Snapshot().actors[0].damage == 150);
-    std::puts("PASS: controller chords, input filtering, move repeat, panel placement, visibility, and damage stats");
+
+    // The native hook reads the equipped bank for the current AI party
+    // slot, and discards samples from a previous formation or world.
+    constexpr uint64_t formationAddress = base + 0x9000;
+    constexpr uint64_t owner = base + 0x8000;
+    constexpr uint64_t battle = owner + 0x60;
+    constexpr uint64_t world = base + 0x1000;
+    Put<uint64_t>(0x7100bd0c30ULL, base + 0xb08);
+    Put<int32_t>(base + 0xb08, 5);
+    Put(base + 0x2300 + 40, formationAddress - 0x1545e0);
+    Put(formationAddress, std::array<uint16_t, 3>{1, 2, 4});
+    Put<uint64_t>(formationAddress + 0x18, 3);
+    Put<uint64_t>(owner, 0x7100baf8e0ULL);
+    Put(owner + 8, base + 0x9500);
+    Put(base + 0x9508, base + 0x9600);
+    Put(base + 0x9638, base + 0x100);
+    Put<uint64_t>(battle, 0x7100baf240ULL);
+    Put<uint32_t>(battle + 8, 2);
+    Put<int32_t>(battle + 0x0c, 1);
+    std::array<EquippedArt, 9> arts{};
+    arts[0].id = arts[1].id = arts[2].id = arts[3].id = arts[4].id = arts[5].id = 21;
+    for (auto& art : arts) {
+        art.total = 20;
+        art.equipped = 1;
+        art.reaction = 16;
+    }
+    arts[1].remaining = 6.25F;
+    arts[2].remaining = 4.5F;
+    arts[3].equipped = 0;
+    arts[4].flags = 4; // Live Wild Down (Art 21) uses rate-adjusted recast.
+    arts[4].remaining = 2.25F;
+    arts[5].reaction = 15;
+    Put(battle + 0x190 + 0x480, arts);
+    Ctx cooldownContext{};
+    cooldownContext.x[20] = owner;
+    MonadoDpsObserveWorld(world);
+    MonadoDpsCompanionCooldowns(&cooldownContext);
+    const auto cooldowns = Snapshot().cooldowns;
+    assert(cooldowns[0].character == 2 && cooldowns[1].character == 0);
+    assert(cooldowns[0].combos[0].equipped == 0);
+    assert((cooldowns[0].combos[1] == ComboCooldown{2.25F, 3, 0, ComboState::Cooling}));
+    assert((cooldowns[0].combos[2] == ComboCooldown{0, 1, 1, ComboState::Ready}));
+    std::array<EquippedArt, 9> shulk{};
+    shulk[0] = EquippedArt{.id = 2, .reaction = 18, .equipped = 1, .flags = 12};
+    shulk[1] = EquippedArt{.id = 18, .remaining = 0, .total = 30, .reaction = 18, .equipped = 1, .flags = 4};
+    assert((SummarizeComboArts(shulk, false)[0] == ComboCooldown{0, 1, 1, ComboState::Ready}));
+    shulk[2] = EquippedArt{.id = 15, .remaining = 2, .total = 15, .reaction = 18, .equipped = 1};
+    const auto duplicate = SummarizeComboArts(shulk, false)[0];
+    wchar_t label[48]{};
+    FormatComboLabel(label, duplicate);
+    assert(std::wstring_view(label) == L"1/2 ready");
+    FormatComboLabel(label, cooldowns[0].combos[2]);
+    assert(!*label); // A single ready Art gets an icon only.
+    std::array<EquippedArt, 9> dunban{};
+    dunban[1] = EquippedArt{.id = 46, .total = 8, .equipped = 1};
+    dunban[2] = EquippedArt{.id = 50, .remaining = 6, .total = 20, .reaction = 16, .equipped = 1};
+    dunban[3] = EquippedArt{.id = 59, .total = 120, .equipped = 1};
+    const auto dunbanCombos = SummarizeComboArts(dunban, false);
+    assert(dunbanCombos[0].state == ComboState::NeedsSetup);
+    assert((dunbanCombos[1] == ComboCooldown{6, 2, 0, ComboState::Cooling}));
+    assert(SummarizeComboArts(dunban, true)[0].state == ComboState::Ready);
+    std::array<EquippedArt, 9> riki{};
+    riki[1] = EquippedArt{.id = 86, .total = 60, .reaction = 227, .equipped = 1};
+    const auto rolyPoly = SummarizeComboArts(riki, false)[1];
+    assert((rolyPoly == ComboCooldown{0, 1, 0, ComboState::Chance}));
+    FormatComboLabel(label, rolyPoly);
+    assert(std::wstring_view(label) == L"Chance");
+    riki[1].remaining = 3;
+    assert(SummarizeComboArts(riki, false)[1].state == ComboState::Cooling);
+    const int oneCooldownRow = CooldownHeaderHeight + CooldownRowHeight + 5;
+    assert(PanelHeight(3, false, true, cooldowns) == OverlayPixels(
+        StatsHeight(3, false) + FooterHeight + oneCooldownRow));
+    std::array<char, 192> enemyText{"Little Vang"};
+    Put(base + 0xa000, enemyText);
+    Ctx enemyContext{};
+    enemyContext.x[0] = base + 0xa000;
+    meter = {};
+    MonadoDpsEnemyName(&enemyContext);
+    assert(!selectedEnemyName[0]);
+    MonadoDpsReadingEnemyName(true);
+    MonadoDpsEnemyName(&enemyContext);
+    MonadoDpsReadingEnemyName(false);
+    assert(!Snapshot().enemyName[0]);
+    Start(GetTickCount64());
+    assert(std::wstring_view{Snapshot().enemyName.data()} == L"Little Vang");
+    Finish(GetTickCount64());
+    enemyText = {"Lake Flamii"};
+    Put(base + 0xa000, enemyText);
+    MonadoDpsReadingEnemyName(true);
+    MonadoDpsEnemyName(&enemyContext);
+    MonadoDpsReadingEnemyName(false);
+    assert(std::wstring_view{Snapshot().enemyName.data()} == L"Little Vang");
+    Start(GetTickCount64());
+    assert(std::wstring_view{Snapshot().enemyName.data()} == L"Lake Flamii");
+    SetFeatures(CooldownFeature);
+    assert(!Snapshot().showDamage && Snapshot().cooldowns[0].character == 2);
+    assert(PanelHeight(0, false, false, cooldowns, false) == OverlayPixels(HeaderHeight + oneCooldownRow));
+    SetFeatures(DamageFeature);
+    assert(Snapshot().showDamage && !Snapshot().cooldowns[0].character);
+    SetFeatures(DamageFeature | CooldownFeature);
+    MonadoDpsCompanionCooldowns(&cooldownContext);
+    Put(formationAddress, std::array<uint16_t, 3>{2, 1, 4});
+    MonadoDpsCompanionCooldowns(&cooldownContext);
+    assert(!Snapshot().cooldowns[0].character);
+    assert(latestCooldowns[0].character == 2);
+    Put(formationAddress, std::array<uint16_t, 3>{1, 2, 4});
+    latestCooldowns[0].sampledAt = GetTickCount64() - 501;
+    assert(Snapshot().cooldowns[0].combos == cooldowns[0].combos);
+    Put(formationAddress, std::array<uint16_t, 3>{1, 7, 4});
+    Put<uint32_t>(battle + 8, 7);
+    std::array<EquippedArt, 9> melia{};
+    melia[1] = EquippedArt{.id = 107, .total = 25, .reaction = 4, .equipped = 1};
+    melia[2] = EquippedArt{.id = 115, .total = 40, .equipped = 1};
+    Put(battle + 0x190 + 0x480, melia);
+    MonadoDpsCompanionCooldowns(&cooldownContext);
+    auto topple = Snapshot().cooldowns[0].combos[1];
+    assert((topple == ComboCooldown{0, 1, 0, ComboState::NeedsSetup}));
+    FormatComboLabel(label, topple);
+    assert(std::wstring_view(label) == L"Needs setup");
+    constexpr uint64_t meliaStatusWord = formationAddress + 6 * 0x3488 + 0x1f8 + 6 * 4;
+    Put<uint32_t>(meliaStatusWord, 2);
+    latestCooldowns[0].sampledAt = GetTickCount64() - 100;
+    MonadoDpsCompanionCooldowns(&cooldownContext);
+    assert((Snapshot().cooldowns[0].combos[1] == ComboCooldown{0, 1, 1, ComboState::Ready}));
+    Put<uint32_t>(meliaStatusWord, 0);
+    latestCooldowns[0].sampledAt = GetTickCount64() - 100;
+    MonadoDpsCompanionCooldowns(&cooldownContext);
+    assert(Snapshot().cooldowns[0].combos[1].state == ComboState::NeedsSetup);
+    MonadoDpsObserveWorld(world + 0x10000);
+    assert(!Snapshot().cooldowns[0].character);
+    std::puts("PASS: controller input, placement, visibility, damage stats, and companion recast snapshots");
 }

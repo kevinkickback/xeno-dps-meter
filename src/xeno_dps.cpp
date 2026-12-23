@@ -23,13 +23,39 @@ constexpr unsigned MaxParticipants = 64;
 // The damage HUD copies result bit 8 into its critical-animation flag.
 constexpr uint32_t CriticalHitFlag = 1u << 8;
 constexpr ULONGLONG QuietMs = 4500;
-constexpr int PanelWidth = 416;
+constexpr int OverlayPixels(int pixels) { return (pixels * 6 + 2) / 5; }
+constexpr int LayoutWidth = 416;
+constexpr int PanelWidth = OverlayPixels(LayoutWidth);
 // Existing X settings are left offsets for the original 328-pixel panel.
 constexpr int SavedPositionWidth = 328;
 constexpr int PanelCornerDiameter = 22;
 constexpr LONG DefaultX = -2;
 constexpr LONG DefaultY = -1;
+constexpr LONG DefaultInset = 16;
 wchar_t settingsFile[MAX_PATH]{};
+
+// Ordered by which Art best represents a combo type in the overlay.
+enum class ComboState { Ready, Chance, Cooling, NeedsSetup, Restricted, CoolingRestricted, None };
+
+struct ComboCooldown {
+    float seconds = -1;
+    unsigned equipped = 0;
+    unsigned ready = 0;
+    ComboState state = ComboState::None;
+    const wchar_t* requirement = nullptr;
+    bool operator==(const ComboCooldown&) const = default;
+};
+
+struct CompanionCooldowns {
+    uint64_t world = 0;
+    ULONGLONG sampledAt = 0;
+    uint16_t character = 0;
+    std::array<ComboCooldown, 3> combos{};
+    std::array<uint16_t, 9> equippedArts{};
+};
+
+using CooldownRows = std::array<CompanionCooldowns, 2>;
+CooldownRows latestCooldowns{};
 
 struct Participant {
     uint32_t recipient;
@@ -55,19 +81,29 @@ struct Meter {
     unsigned participantCount;
     std::array<Actor, MaxActors> actors;
     unsigned actorCount;
+    CooldownRows cooldowns;
+    bool showDamage = true;
+    std::array<wchar_t, 96> enemyName{};
 };
 
 SRWLOCK lock = SRWLOCK_INIT;
 Meter meter{};
+std::array<wchar_t, 96> selectedEnemyName{};
+uint64_t selectedEnemyWorld = 0;
+thread_local bool readingEnemyName = false;
 bool trace = false;
 HWND gameWindow = nullptr;
 POINT panelPosition{DefaultX, DefaultY};
 bool unlocked = false;
 bool compact = false;
-constexpr std::wstring_view DpsPackage = L"Party DPS";
-constexpr std::string_view DpsToggle = "Party DPS\tShow Party DPS";
+constexpr std::wstring_view DpsPackage = L"Xeno Combat Tools";
+constexpr std::wstring_view LegacyPackage = L"Party DPS";
+constexpr std::string_view DpsToggle = "Xeno Combat Tools\tShow DPS Meter";
+constexpr std::string_view CooldownToggle = "Xeno Combat Tools\tShow Combo Arts Cooldowns";
+constexpr unsigned DamageFeature = 1;
+constexpr unsigned CooldownFeature = 2;
 std::filesystem::path profileMods;
-std::atomic<bool> recording{false};
+std::atomic<unsigned> features{0};
 std::atomic<uint64_t> observedWorld{0};
 std::atomic<uint64_t> lastDamageWorld{0};
 bool standalone = false;
@@ -104,23 +140,43 @@ bool HasLine(const std::filesystem::path& file, std::string_view wanted) {
     return false;
 }
 
-bool ProfileEnabled() {
-    if (standalone || xc1dePort) return true;
-    if (profileMods.empty()) return false;
+std::wstring_view InstalledPackage() {
+    if (profileMods.empty()) return {};
     std::error_code error;
-    if (!std::filesystem::is_regular_file(profileMods / DpsPackage / L"cheats/BB7B2F62784F5FAA.txt", error))
-        return false;
-    if (HasLine(profileMods / L".disabled.txt", "Party DPS")) return false;
-    return HasLine(profileMods / L".cheats_enabled.tsv", DpsToggle);
+    for (auto name : {DpsPackage, LegacyPackage}) {
+        if (std::filesystem::is_regular_file(profileMods / name / L"cheats/BB7B2F62784F5FAA.txt", error)) return name;
+    }
+    return {};
 }
 
-void SetRecording(bool enabled) {
-    if (enabled == recording.load(std::memory_order_relaxed)) return;
+unsigned ProfileFeatures() {
+    if (standalone || xc1dePort) return DamageFeature | CooldownFeature;
+    const auto installed = InstalledPackage();
+    if (installed.empty()) return 0;
+    const bool legacy = installed == LegacyPackage;
+    if (HasLine(profileMods / L".disabled.txt", legacy ? "Party DPS" : "Xeno Combat Tools")) return 0;
+    const auto selected = profileMods / L".cheats_enabled.tsv";
+    const bool cooldowns = legacy ? HasLine(selected, "Party DPS\tShow AI Art Cooldowns") :
+        HasLine(selected, CooldownToggle) || HasLine(selected, "Xeno Combat Tools\tShow AI Art Cooldown");
+    return (HasLine(selected, legacy ? "Party DPS\tShow Party DPS" : DpsToggle) ? DamageFeature : 0) |
+        (cooldowns ? CooldownFeature : 0);
+}
+
+void SetFeatures(unsigned enabled) {
+    const auto changed = enabled ^ features.load(std::memory_order_relaxed);
+    if (!changed) return;
     AcquireSRWLockExclusive(&lock);
-    meter = {};
-    observedWorld.store(0, std::memory_order_relaxed);
-    lastDamageWorld.store(0, std::memory_order_relaxed);
-    recording.store(enabled, std::memory_order_relaxed);
+    if (changed & DamageFeature) {
+        meter = {};
+        lastDamageWorld.store(0, std::memory_order_relaxed);
+    }
+    if (changed & CooldownFeature) latestCooldowns = {};
+    if (!enabled) {
+        observedWorld.store(0, std::memory_order_relaxed);
+        selectedEnemyWorld = 0;
+        selectedEnemyName = {};
+    }
+    features.store(enabled, std::memory_order_relaxed);
     ReleaseSRWLockExclusive(&lock);
 }
 
@@ -239,6 +295,9 @@ void Start(ULONGLONG now) {
     meter.ended = 0;
     meter.lastHit = now;
     meter.active = true;
+    meter.enemyName = {};
+    if (selectedEnemyWorld && selectedEnemyWorld == observedWorld.load(std::memory_order_relaxed))
+        meter.enemyName = selectedEnemyName;
     meter.actorCount = 0;
     meter.actors = {};
     Trace("start");
@@ -275,6 +334,88 @@ uint64_t WorldModule(uint64_t world, uint64_t indexSlot) {
     const auto index = Guest<int32_t>(Guest<uint64_t>(indexSlot));
     if (!tables || index < 0 || index > 1024) return 0;
     return Guest<uint64_t>(tables + 8 * index);
+}
+
+std::array<uint16_t, 3> ActiveFormation(uint64_t world) {
+    // B84D0 returns the party list in formation order. A0C20 takes the
+    // first three entries for the active party, and 4EB00C checks the leader.
+    const auto save = WorldModule(world, 0x7100BD0C30ULL);
+    if (!save) return {};
+    const auto party = save + 0x1545e0;
+    const auto count = Guest<uint64_t>(party + 0x18);
+    if (!count || count > 12) return {};
+    auto rows = Guest<std::array<uint16_t, 3>>(party);
+    for (size_t i = static_cast<size_t>(count); i < rows.size(); ++i) rows[i] = 0;
+    if (!rows[0]) return {};
+    return rows;
+}
+
+struct EquippedArt {
+    char beforeId[0x0c];
+    uint16_t id;
+    char beforeRemaining[0x0a];
+    float remaining;
+    float total;
+    char beforeReaction[0x14];
+    uint16_t reaction;
+    char beforeActive[0x3e];
+    uint32_t equipped;
+    char beforeFlags[7];
+    uint8_t flags;
+};
+static_assert(sizeof(EquippedArt) == 0x80);
+
+bool ComboSetupActive(uint64_t world, uint16_t character) {
+    // The Art condition at 4F4384 checks status 193 through the playable
+    // actor's 4D52A0 accessor. Follow its saved party record and bitset reads.
+    const auto save = WorldModule(world, 0x7100BD0C30ULL);
+    if (!save || !character) return false;
+    constexpr unsigned status = 193;
+    const auto statuses = save + 0x1545e0 + 0x50 + (character - 1) * 0x3488 + 0x1a8;
+    return (Guest<uint32_t>(statuses + (status / 32) * 4) & (1u << (status % 32))) != 0;
+}
+
+std::array<ComboCooldown, 3> SummarizeComboArts(const std::array<EquippedArt, 9>& arts, bool comboSetup) {
+    std::array<ComboCooldown, 3> combos{};
+    // BTL_bufflist rows for Break, Topple, and Daze. Slot 0 is the Talent Art.
+    constexpr uint16_t reactions[]{18, 16, 15};
+    for (size_t i = 1; i < arts.size(); ++i) {
+        const auto& art = arts[i];
+        // Flag 0x04 selects the native rate-adjusted recast path. Ordinary
+        // party Arts use it and still report remaining time in this field.
+        if (!art.id || !art.equipped) continue;
+        if (!std::isfinite(art.remaining) || !std::isfinite(art.total) ||
+            art.total <= 0 || art.total > 300 || art.remaining < 0 || art.remaining > 300) continue;
+        uint16_t reaction = art.reaction;
+        bool needsSetup = false;
+        bool chance = false;
+        const wchar_t* requirement = nullptr;
+        // pc_arts rows whose combo effect or extra gate is outside st_type.
+        switch (art.id) {
+        case 46: reaction = 18; needsSetup = !comboSetup; break; // Electric Gutbuster
+        case 58: reaction = 15; requirement = L"Aura"; break; // Thunder
+        case 59: reaction = 16; requirement = L"Final blow"; break; // Demon Slayer
+        case 86: reaction = 16; chance = true; break; // Roly-Poly, alternate outcome
+        case 115: reaction = 16; needsSetup = !comboSetup; break; // Starlight Kick
+        case 137: reaction = 15; requirement = L"Mechon"; break; // Mag Storm
+        case 143: reaction = 16; requirement = L"Tension"; break; // Final Cross
+        }
+        const auto match = std::find(std::begin(reactions), std::end(reactions), reaction);
+        if (match == std::end(reactions)) continue;
+        auto& group = combos[match - std::begin(reactions)];
+        ++group.equipped;
+        const bool restricted = needsSetup || requirement;
+        const auto state = art.remaining > 0 ? (restricted ? ComboState::CoolingRestricted : ComboState::Cooling) :
+            needsSetup ? ComboState::NeedsSetup : requirement ? ComboState::Restricted :
+            chance ? ComboState::Chance : ComboState::Ready;
+        if (state == ComboState::Ready) ++group.ready;
+        if (state < group.state || (state == group.state && art.remaining < group.seconds)) {
+            group.state = state;
+            group.seconds = art.remaining;
+            group.requirement = requirement;
+        }
+    }
+    return combos;
 }
 
 uint16_t CharacterRow(Ctx* context, bool direct) {
@@ -420,13 +561,24 @@ BOOL CALLBACK FindGameWindow(HWND hwnd, LPARAM argument) {
 }
 
 Meter Snapshot() {
+    const auto world = observedWorld.load(std::memory_order_relaxed);
+    const auto party = ActiveFormation(world);
     AcquireSRWLockExclusive(&lock);
     const auto now = GetTickCount64();
     if (meter.active && now - meter.lastHit >= QuietMs) {
         meter.participantCount = 0;
         Finish(meter.lastHit);
     }
-    const Meter snapshot = meter;
+    Meter snapshot = meter;
+    const auto active = features.load(std::memory_order_relaxed);
+    snapshot.showDamage = (active & DamageFeature) != 0;
+    for (size_t i = 0; (active & CooldownFeature) && i < snapshot.cooldowns.size(); ++i) {
+        const auto& sample = latestCooldowns[i];
+        // Native Arts ticks can pause while the field HUD stays visible (such as opening a chest).
+        // Keep the last native value for the same formation and let the common HUD gate handle visibility.
+        if (sample.character && sample.character == party[i + 1] && sample.world == world)
+            snapshot.cooldowns[i] = sample;
+    }
     ReleaseSRWLockExclusive(&lock);
     return snapshot;
 }
@@ -436,43 +588,57 @@ void DrawTextLine(HDC dc, const wchar_t* value, RECT rect, UINT flags, COLORREF 
     DrawTextW(dc, value, -1, &rect, flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
 }
 
-enum class Glyph {
-    Blade, Shield, Daggers, Katana, Sight, Paw, Spark, Rifle, Claws, Key, Cross, Tower,
-    Leaf, Note, Drop, Flower, Flame, Mountain, Eye, Feather, Moon, Hammer, Sun, Compass, Unknown,
-};
+void FormatComboLabel(wchar_t (&label)[48], const ComboCooldown& combo) {
+    const wchar_t* state = L"";
+    wchar_t timer[16]{};
+    switch (combo.state) {
+    case ComboState::Cooling:
+    case ComboState::CoolingRestricted:
+        swprintf(timer, std::size(timer), L"%.1fs", (std::max)(0.1F, combo.seconds));
+        state = timer;
+        break;
+    case ComboState::NeedsSetup: state = L"Needs setup"; break;
+    case ComboState::Restricted: state = combo.requirement; break;
+    case ComboState::Chance: state = L"Chance"; break;
+    case ComboState::Ready:
+    case ComboState::None: break;
+    }
+    if (combo.equipped > 1)
+        swprintf(label, std::size(label), L"%ls%ls%u/%u ready", state, *state ? L" · " : L"",
+            combo.ready, combo.equipped);
+    else
+        swprintf(label, std::size(label), L"%ls", state);
+}
 
-struct ActorStyle {
-    COLORREF color;
-    Glyph glyph;
-};
+enum class ComboGlyph { Break, Topple, Daze };
 
-ActorStyle StyleFor(uint16_t character) {
+COLORREF CharacterColor(uint16_t character) {
     switch (character) {
-    case 1: return {RGB(97, 207, 247), Glyph::Blade};
-    case 2: return {RGB(241, 169, 93), Glyph::Shield};
-    case 3: case 8: return {RGB(229, 131, 176), Glyph::Daggers};
-    case 4: case 12: case 13: return {RGB(240, 128, 110), Glyph::Katana};
-    case 5: return {RGB(121, 213, 166), Glyph::Sight};
-    case 6: return {RGB(224, 199, 104), Glyph::Paw};
-    case 7: return {RGB(178, 151, 248), Glyph::Spark};
-    case 9: return {RGB(187, 146, 107), Glyph::Rifle};
-    case 10: return {RGB(226, 91, 112), Glyph::Claws};
-    case 11: return {RGB(229, 224, 196), Glyph::Key};
-    case 14: return {RGB(164, 214, 95), Glyph::Cross};
-    case 15: return {RGB(100, 158, 235), Glyph::Tower};
-    case 16: return {RGB(92, 173, 123), Glyph::Leaf};
-    case 17: return {RGB(199, 145, 223), Glyph::Note};
-    case 18: return {RGB(105, 197, 200), Glyph::Drop};
-    case 19: return {RGB(251, 170, 207), Glyph::Flower};
-    case 20: return {RGB(237, 110, 64), Glyph::Flame};
-    case 21: return {RGB(171, 175, 136), Glyph::Mountain};
-    case 22: return {RGB(67, 201, 159), Glyph::Eye};
-    case 23: return {RGB(141, 182, 250), Glyph::Feather};
-    case 24: return {RGB(153, 132, 209), Glyph::Moon};
-    case 25: return {RGB(207, 157, 147), Glyph::Hammer};
-    case 26: return {RGB(255, 222, 134), Glyph::Sun};
-    case 27: return {RGB(218, 113, 214), Glyph::Compass};
-    default: return {RGB(146, 181, 205), Glyph::Unknown};
+    case 1: return RGB(97, 207, 247);
+    case 2: return RGB(241, 169, 93);
+    case 3: case 8: return RGB(229, 131, 176);
+    case 4: case 12: case 13: return RGB(240, 128, 110);
+    case 5: return RGB(121, 213, 166);
+    case 6: return RGB(224, 199, 104);
+    case 7: return RGB(178, 151, 248);
+    case 9: return RGB(187, 146, 107);
+    case 10: return RGB(226, 91, 112);
+    case 11: return RGB(229, 224, 196);
+    case 14: return RGB(164, 214, 95);
+    case 15: return RGB(100, 158, 235);
+    case 16: return RGB(92, 173, 123);
+    case 17: return RGB(199, 145, 223);
+    case 18: return RGB(105, 197, 200);
+    case 19: return RGB(251, 170, 207);
+    case 20: return RGB(237, 110, 64);
+    case 21: return RGB(171, 175, 136);
+    case 22: return RGB(67, 201, 159);
+    case 23: return RGB(141, 182, 250);
+    case 24: return RGB(153, 132, 209);
+    case 25: return RGB(207, 157, 147);
+    case 26: return RGB(255, 222, 134);
+    case 27: return RGB(218, 113, 214);
+    default: return RGB(146, 181, 205);
     }
 }
 
@@ -487,145 +653,166 @@ COLORREF Blend(COLORREF base, COLORREF tint, int percent) {
         mix(GetBValue(base), GetBValue(tint)));
 }
 
-void DrawGlyph(HDC dc, int x, int y, ActorStyle style) {
-    const auto pen = CreatePen(PS_SOLID, 2, style.color);
+constexpr auto PanelBackground = RGB(48, 40, 34);
+
+uint32_t DibPixel(COLORREF color) {
+    return (static_cast<uint32_t>(GetRValue(color)) << 16) |
+        (static_cast<uint32_t>(GetGValue(color)) << 8) | GetBValue(color);
+}
+
+void DrawSquareBitmap(HDC dc, int x, int y, int size, int width, int height, const uint32_t* pixels) {
+    BITMAPINFO bitmap{};
+    bitmap.bmiHeader.biSize = sizeof(bitmap.bmiHeader);
+    bitmap.bmiHeader.biWidth = width;
+    bitmap.bmiHeader.biHeight = -height;
+    bitmap.bmiHeader.biPlanes = 1;
+    bitmap.bmiHeader.biBitCount = 32;
+    bitmap.bmiHeader.biCompression = BI_RGB;
+    StretchDIBits(dc, x, y, size, size, 0, 0, width, height, pixels,
+        &bitmap, DIB_RGB_COLORS, SRCCOPY);
+}
+
+void DrawCharacterDot(HDC dc, int top, int bottom, COLORREF color) {
+    constexpr int x = 17;
+    constexpr int size = 9;
+    constexpr int maxPixels = 16;
+    const int y = (top + bottom - size) / 2;
+    POINT bounds[]{{x, y}, {x + size, y + size}};
+    if (!LPtoDP(dc, bounds, 2)) return;
+    const int width = bounds[1].x - bounds[0].x;
+    const int height = bounds[1].y - bounds[0].y;
+    if (width < 1 || height < 1 || width > maxPixels || height > maxPixels) return;
+    std::array<uint32_t, maxPixels * maxPixels> pixels;
+    const double radius = (std::min)(width, height) / 2.0 - 0.5;
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            const double distance = std::hypot(col + 0.5 - width / 2.0, row + 0.5 - height / 2.0);
+            const int coverage = static_cast<int>(100 * std::clamp(radius + 0.5 - distance, 0.0, 1.0));
+            pixels[row * width + col] = DibPixel(Blend(PanelBackground, color, coverage));
+        }
+    }
+    DrawSquareBitmap(dc, x, y, size, width, height, pixels.data());
+}
+
+constexpr int StatusSize = 32;
+using StatusTile = std::array<uint32_t, StatusSize * StatusSize>;
+
+struct ComboIcons {
+    std::array<StatusTile, 3> ready{}, cooling{};
+    bool loaded = false;
+};
+
+uint64_t LittleEndian(const uint8_t* bytes, size_t size) {
+    uint64_t result = 0;
+    for (size_t i = 0; i < size; ++i) result |= static_cast<uint64_t>(bytes[i]) << (8 * i);
+    return result;
+}
+
+void DecodeStatusBlock(const uint8_t* block, int x, int y, StatusTile& ready, StatusTile& cooling) {
+    const auto color = [](uint32_t value) {
+        const auto red = (value >> 11) & 31;
+        const auto green = (value >> 5) & 63;
+        const auto blue = value & 31;
+        return RGB((red << 3) | (red >> 2), (green << 2) | (green >> 4), (blue << 3) | (blue >> 2));
+    };
+    const auto a = color(LittleEndian(block + 8, 2));
+    const auto b = color(LittleEndian(block + 10, 2));
+    const auto interpolate = [a, b](unsigned weight) {
+        const auto mix = [weight](unsigned u, unsigned v) { return ((3 - weight) * u + weight * v) / 3; };
+        return RGB(mix(GetRValue(a), GetRValue(b)), mix(GetGValue(a), GetGValue(b)),
+            mix(GetBValue(a), GetBValue(b)));
+    };
+    const COLORREF palette[]{a, b, interpolate(1), interpolate(2)};
+    std::array<unsigned, 8> alpha{block[0], block[1]};
+    const unsigned steps = alpha[0] > alpha[1] ? 7 : 5;
+    for (unsigned i = 1; i < steps; ++i) alpha[i + 1] = ((steps - i) * alpha[0] + i * alpha[1]) / steps;
+    if (steps == 5) alpha[7] = 255;
+    auto alphaBits = LittleEndian(block + 2, 6);
+    auto colorBits = LittleEndian(block + 12, 4);
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            const auto pixel = (y + row) * StatusSize + x + col;
+            const int opacity = alpha[alphaBits & 7] * 100 / 255;
+            const auto tint = palette[colorBits & 3];
+            ready[pixel] = DibPixel(Blend(PanelBackground, tint, opacity));
+            cooling[pixel] = DibPixel(Blend(PanelBackground, tint, opacity * 42 / 100));
+            alphaBits >>= 3;
+            colorBits >>= 2;
+        }
+    }
+}
+
+ComboIcons LoadComboIcons(const std::filesystem::path& romfs) {
+    ComboIcons icons{};
+    std::array<uint8_t, 16384> atlas{};
+    std::ifstream input(romfs / L"menu/image/icon_btl_status.wilay", std::ios::binary | std::ios::ate);
+    if (!input || input.tellg() != static_cast<std::streamoff>(atlas.size())) return icons;
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(atlas.data()), atlas.size())) return icons;
+    // Switch 2 2.0.0 compact status sheet. Texture data begins at 4096,
+    // and its LBIM footer identifies a 128x32 BC3 texture.
+    const auto footer = atlas.data() + atlas.size() - 40;
+    const auto table = atlas.data() + 602;
+    if (std::string_view(reinterpret_cast<const char*>(atlas.data()), 4) != "LAHD" ||
+        LittleEndian(atlas.data() + 36, 4) != 602 ||
+        LittleEndian(table, 4) != 24 || LittleEndian(table + 4, 4) != 1 ||
+        LittleEndian(table + 28, 4) != 4096 - 602 || LittleEndian(table + 32, 4) != atlas.size() - 4096 ||
+        std::string_view(reinterpret_cast<const char*>(footer + 36), 4) != "LBIM" ||
+        LittleEndian(footer + 8, 4) != 128 || LittleEndian(footer + 12, 4) != StatusSize ||
+        LittleEndian(footer + 24, 4) != 68) return icons;
+    constexpr int slots[]{3, 2, 0}; // Break, Topple, Daze. Sleep is slot 1.
+    for (size_t i = 0; i < std::size(slots); ++i) {
+        for (int y = 0; y < 8; ++y) {
+            for (int x = 0; x < 8; ++x) {
+                // Tegra block-linear storage with one GOB per column in this mip.
+                const int bx = slots[i] * 8 + x;
+                const int offset = 4096 + bx / 4 * 512 + bx % 4 / 2 * 256 +
+                    y / 2 * 64 + bx % 2 * 32 + y % 2 * 16;
+                DecodeStatusBlock(atlas.data() + offset, x * 4, y * 4, icons.ready[i], icons.cooling[i]);
+            }
+        }
+    }
+    icons.loaded = true;
+    return icons;
+}
+
+ComboIcons LoadInstalledComboIcons() {
+    wchar_t ini[MAX_PATH]{};
+    wchar_t romfs[MAX_PATH]{};
+    const auto length = GetFullPathNameW(L"nxrt.ini", MAX_PATH, ini, nullptr);
+    if (length && length < MAX_PATH)
+        GetPrivateProfileStringW(L"fs", L"romfs", L"romfs", romfs, MAX_PATH, ini);
+    return LoadComboIcons(romfs[0] ? romfs : L"romfs");
+}
+
+void DrawFallbackComboGlyph(HDC dc, int x, int y, ComboGlyph glyph, COLORREF color, int size) {
+    const auto unit = [size](int value) { return (value * size + 11) / 22; };
+    const auto pen = CreatePen(PS_SOLID, unit(2), color);
     const auto oldPen = SelectObject(dc, pen);
     const auto oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    const auto stroke = [dc, x, y](int x0, int y0, int x1, int y1) {
-        MoveToEx(dc, x + x0, y + y0, nullptr);
-        LineTo(dc, x + x1, y + y1);
+    const auto stroke = [dc, x, y, unit](int x0, int y0, int x1, int y1) {
+        MoveToEx(dc, x + unit(x0), y + unit(y0), nullptr);
+        LineTo(dc, x + unit(x1), y + unit(y1));
     };
-    const auto path = [dc, x, y](std::initializer_list<POINT> points) {
+    const auto path = [dc, x, y, unit](std::initializer_list<POINT> points) {
         const auto start = points.begin();
-        MoveToEx(dc, x + start->x, y + start->y, nullptr);
-        for (auto point = start + 1; point != points.end(); ++point) LineTo(dc, x + point->x, y + point->y);
+        MoveToEx(dc, x + unit(start->x), y + unit(start->y), nullptr);
+        for (auto point = start + 1; point != points.end(); ++point)
+            LineTo(dc, x + unit(point->x), y + unit(point->y));
     };
-    const auto oval = [dc, x, y](int left, int top, int right, int bottom) {
-        Ellipse(dc, x + left, y + top, x + right, y + bottom);
-    };
-    switch (style.glyph) {
-    case Glyph::Blade:
-        stroke(5, 17, 17, 5);
-        stroke(6, 11, 11, 16);
-        stroke(12, 5, 17, 5);
-        stroke(17, 5, 17, 10);
+    switch (glyph) {
+    case ComboGlyph::Break:
+        path({{11, 4}, {5, 11}, {9, 16}});
+        path({{13, 6}, {18, 11}, {11, 18}});
+        path({{13, 7}, {9, 11}, {13, 12}, {10, 16}});
         break;
-    case Glyph::Shield: {
-        const POINT shield[]{{x + 11, y + 5}, {x + 17, y + 7}, {x + 16, y + 13},
-            {x + 11, y + 18}, {x + 6, y + 13}, {x + 5, y + 7}};
-        Polygon(dc, shield, static_cast<int>(std::size(shield)));
+    case ComboGlyph::Topple:
+        path({{5, 7}, {11, 13}, {17, 7}});
+        stroke(5, 17, 17, 17);
         break;
-    }
-    case Glyph::Daggers:
-        path({{4, 13}, {10, 7}, {11, 3}, {7, 5}, {6, 10}});
-        path({{10, 19}, {16, 13}, {18, 7}, {14, 9}, {11, 15}});
-        stroke(3, 9, 8, 14);
-        stroke(9, 15, 14, 20);
-        break;
-    case Glyph::Katana:
-        path({{4, 18}, {10, 14}, {15, 9}, {17, 4}, {13, 6}, {9, 10}, {8, 13}});
-        stroke(6, 11, 10, 16);
-        break;
-    case Glyph::Sight:
-        Ellipse(dc, x + 6, y + 6, x + 17, y + 17);
-        stroke(4, 11, 9, 11);
-        stroke(14, 11, 19, 11);
-        stroke(11, 4, 11, 9);
-        stroke(11, 14, 11, 19);
-        break;
-    case Glyph::Spark: {
-        const POINT spark[]{{x + 11, y + 4}, {x + 13, y + 9}, {x + 18, y + 11},
-            {x + 13, y + 13}, {x + 11, y + 18}, {x + 9, y + 13}, {x + 4, y + 11}, {x + 9, y + 9}};
-        Polygon(dc, spark, static_cast<int>(std::size(spark)));
-        break;
-    }
-    case Glyph::Paw:
-        Ellipse(dc, x + 8, y + 11, x + 16, y + 18);
-        stroke(6, 8, 6, 10);
-        stroke(11, 5, 11, 8);
-        stroke(16, 7, 16, 10);
-        break;
-    case Glyph::Rifle:
-        path({{3, 14}, {5, 9}, {13, 9}, {13, 7}, {20, 7}, {20, 10}, {14, 10}, {11, 13}, {7, 12}, {5, 16}, {3, 14}});
-        stroke(10, 12, 10, 16);
-        break;
-    case Glyph::Claws:
-        path({{6, 5}, {4, 11}, {6, 16}});
-        path({{11, 4}, {9, 11}, {11, 18}});
-        path({{16, 5}, {14, 11}, {16, 16}});
-        break;
-    case Glyph::Key:
-        oval(4, 4, 12, 12);
-        path({{10, 10}, {17, 17}, {19, 15}});
-        stroke(14, 14, 16, 12);
-        break;
-    case Glyph::Cross:
-        path({{9, 4}, {14, 4}, {14, 9}, {19, 9}, {19, 14}, {14, 14}, {14, 19},
-              {9, 19}, {9, 14}, {4, 14}, {4, 9}, {9, 9}, {9, 4}});
-        break;
-    case Glyph::Tower:
-        path({{5, 18}, {5, 5}, {8, 5}, {8, 8}, {11, 8}, {11, 5}, {14, 5}, {14, 8},
-              {17, 8}, {17, 5}, {20, 5}, {20, 18}, {5, 18}});
-        stroke(12, 13, 12, 18);
-        break;
-    case Glyph::Leaf:
-        path({{5, 15}, {5, 10}, {9, 6}, {18, 4}, {17, 12}, {13, 17}, {8, 17}, {5, 15}});
-        stroke(4, 19, 13, 10);
-        break;
-    case Glyph::Note:
-        path({{10, 14}, {10, 4}, {17, 7}, {17, 10}, {10, 7}});
-        oval(4, 13, 11, 18);
-        break;
-    case Glyph::Drop:
-        path({{11, 3}, {5, 11}, {5, 15}, {8, 18}, {14, 18}, {17, 15}, {17, 11}, {11, 3}});
-        path({{8, 13}, {9, 15}, {11, 16}});
-        break;
-    case Glyph::Flower:
-        oval(8, 3, 14, 10);
-        oval(13, 8, 20, 14);
-        oval(8, 13, 14, 20);
-        oval(2, 8, 9, 14);
-        oval(9, 9, 14, 14);
-        break;
-    case Glyph::Flame:
-        path({{11, 3}, {13, 8}, {15, 10}, {17, 7}, {19, 13}, {17, 17}, {13, 19},
-              {8, 18}, {5, 15}, {5, 11}, {8, 8}, {8, 13}, {11, 9}, {11, 3}});
-        break;
-    case Glyph::Mountain:
-        path({{3, 18}, {10, 5}, {13, 11}, {16, 8}, {21, 18}, {3, 18}});
-        path({{7, 11}, {10, 13}, {13, 11}});
-        break;
-    case Glyph::Eye:
-        path({{3, 11}, {7, 7}, {11, 6}, {16, 7}, {20, 11}, {16, 15}, {11, 16}, {7, 15}, {3, 11}});
-        oval(9, 9, 14, 14);
-        break;
-    case Glyph::Feather:
-        path({{4, 19}, {7, 16}, {7, 10}, {12, 5}, {19, 4}, {18, 10}, {13, 15}, {7, 16}});
-        stroke(7, 16, 15, 8);
-        stroke(12, 12, 16, 12);
-        break;
-    case Glyph::Moon:
-        path({{14, 4}, {9, 4}, {5, 7}, {4, 12}, {6, 16}, {10, 19}, {15, 18}, {18, 15},
-              {14, 15}, {10, 12}, {10, 8}, {14, 4}});
-        break;
-    case Glyph::Hammer:
-        path({{8, 6}, {11, 3}, {19, 10}, {16, 14}, {8, 6}});
-        path({{12, 10}, {5, 17}, {7, 19}, {14, 12}});
-        break;
-    case Glyph::Sun:
-        oval(7, 7, 16, 16);
-        stroke(11, 2, 11, 5);
-        stroke(11, 18, 11, 21);
-        stroke(2, 11, 5, 11);
-        stroke(18, 11, 21, 11);
-        break;
-    case Glyph::Compass:
-        path({{5, 18}, {9, 5}, {19, 16}, {12, 14}, {5, 18}});
-        stroke(9, 6, 12, 14);
-        break;
-    case Glyph::Unknown:
-        oval(5, 5, 18, 18);
-        stroke(11, 10, 11, 13);
+    case ComboGlyph::Daze:
+        path({{11, 3}, {13, 9}, {19, 11}, {13, 13}, {11, 19}, {9, 13},
+            {3, 11}, {9, 9}, {11, 3}});
         break;
     }
     SelectObject(dc, oldBrush);
@@ -636,23 +823,40 @@ void DrawGlyph(HDC dc, int x, int y, ActorStyle style) {
 constexpr int HeaderHeight = 33;
 constexpr int RowTop = 55;
 constexpr int FooterHeight = 24;
+constexpr int CooldownHeaderHeight = 26;
+constexpr int CooldownRowHeight = 30;
+constexpr int CooldownIconSize = 27;
 
 int RowPitch(bool dense) { return dense ? 27 : 32; }
 
-int PanelHeight(unsigned actors, bool dense, bool moving) {
-    return (actors ? RowTop + RowPitch(dense) * static_cast<int>(actors) + 6 : 64)
+int StatsHeight(unsigned actors, bool dense) {
+    return actors ? RowTop + RowPitch(dense) * static_cast<int>(actors) + 6 : 64;
+}
+
+int CooldownHeight(const CooldownRows& rows) {
+    const auto count = std::count_if(rows.begin(), rows.end(), [](const auto& row) { return row.character != 0; });
+    return count ? CooldownHeaderHeight + CooldownRowHeight * static_cast<int>(count) + 5 : 0;
+}
+
+int LayoutHeight(unsigned actors, bool dense, bool moving, const CooldownRows& rows, bool showDamage) {
+    const int cooldowns = CooldownHeight(rows);
+    return (showDamage || !cooldowns ? StatsHeight(actors, dense) : HeaderHeight) + cooldowns
         + (moving ? FooterHeight : 0);
+}
+
+int PanelHeight(unsigned actors, bool dense, bool moving, const CooldownRows& rows = {}, bool showDamage = true) {
+    return OverlayPixels(LayoutHeight(actors, dense, moving, rows, showDamage));
 }
 
 POINT PanelOffset(POINT saved, RECT client, int height) {
     const auto limitX = (std::max)(0L, client.right - PanelWidth);
     const auto limitY = (std::max)(0L, client.bottom - height);
-    const auto defaultGap = MulDiv(358, client.bottom, 1440);
-    const auto top = static_cast<LONG>(MulDiv(40, client.bottom, 1440));
-    const auto right = saved.x == DefaultX ? defaultGap : 16;
+    const auto x = saved.x == DefaultX ? DefaultInset :
+        saved.x < 0 ? limitX - DefaultInset : saved.x - (PanelWidth - SavedPositionWidth);
+    const auto y = saved.y < 0 ? limitY - DefaultInset : saved.y;
     return {
-        std::clamp(saved.x < 0 ? limitX - right : saved.x - (PanelWidth - SavedPositionWidth), 0L, limitX),
-        std::clamp(saved.y < 0 ? top : saved.y, 0L, limitY),
+        std::clamp(x, 0L, limitX),
+        std::clamp(y, 0L, limitY),
     };
 }
 
@@ -716,79 +920,91 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     constexpr auto gold = RGB(249, 205, 119);
     constexpr auto track = RGB(76, 63, 54);
     const int clip = SaveDC(dc);
+    if (!clip) return;
     const auto shape = CreateRoundRectRgn(0, 0, area.right, area.bottom,
-        PanelCornerDiameter, PanelCornerDiameter);
-    if (shape && clip) SelectClipRgn(dc, shape);
-    Fill(dc, area, RGB(48, 40, 34));
+        OverlayPixels(PanelCornerDiameter), OverlayPixels(PanelCornerDiameter));
+    if (shape) SelectClipRgn(dc, shape);
+    const auto deviceArea = area;
+    const auto logicalHeight = LayoutHeight(data.actorCount, dense, unlockedPanel, data.cooldowns, data.showDamage);
+    SetMapMode(dc, MM_ANISOTROPIC);
+    SetWindowExtEx(dc, LayoutWidth, logicalHeight, nullptr);
+    SetViewportExtEx(dc, area.right, area.bottom, nullptr);
+    area = {0, 0, LayoutWidth, logicalHeight};
+    Fill(dc, area, PanelBackground);
     for (int y = 0; y < HeaderHeight; ++y) {
         const auto shade = Blend(RGB(89, 73, 58), RGB(58, 47, 40), 100 * y / HeaderHeight);
         Fill(dc, {0, y, area.right, y + 1}, shade);
     }
     Fill(dc, {0, HeaderHeight - 1, area.right, HeaderHeight}, RGB(95, 79, 65));
-    const auto border = CreateSolidBrush(unlockedPanel ? gold : RGB(143, 124, 102));
-    if (shape) {
-        FrameRgn(dc, shape, border, 1, 1);
-        DeleteObject(shape);
-    } else {
-        FrameRect(dc, &area, border);
-    }
-    DeleteObject(border);
 
-    const auto font = CreateFontW(-15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    const auto caption = CreateFontW(-12, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    const auto makeFont = [](int pixels, int weight) {
+        return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    };
+    const auto font = makeFont(15, FW_SEMIBOLD);
+    const auto caption = makeFont(13, FW_MEDIUM);
+    const auto numbers = makeFont(16, FW_SEMIBOLD);
+    const auto cooldownHeading = makeFont(14, FW_SEMIBOLD);
     const auto oldFont = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     const auto order = UpdateBars(data, bars, now);
     const int right = area.right - 12;
     const int titleLeft = 13;
+    const int nameLeft = 33;
     const int dpsRight = right - 205;
     const int critRight = right - 141;
     const int highestRight = right - 56;
-    const auto drawColumn = [&](int columnRight, const wchar_t* text, int top, int bottom, COLORREF color) {
-        DrawTextLine(dc, text, {columnRight - 72, top, columnRight, bottom}, DT_RIGHT, color);
+    const auto drawColumn = [&](int columnRight, const wchar_t* text, int top, int bottom, COLORREF color, UINT flags = 0) {
+        DrawTextLine(dc, text, {columnRight - 72, top, columnRight, bottom}, DT_RIGHT | flags, color);
     };
-    DrawTextLine(dc, L"Party DPS", {titleLeft, 0, 140, HeaderHeight}, DT_LEFT, accent);
+    const auto title = !data.showDamage ? L"Combo Arts Cooldowns" :
+        data.enemyName[0] ? data.enemyName.data() : L"Combat Meter";
+    if (!data.showDamage) SelectObject(dc, cooldownHeading);
+    DrawTextLine(dc, title, {titleLeft, 0, right - (data.showDamage && data.started ? 120 : 0), HeaderHeight},
+        DT_LEFT | DT_END_ELLIPSIS, accent);
     const auto stop = data.active ? data.lastHit : data.ended;
     const double elapsed = data.started && stop >= data.started
         ? (std::max)(1.0, (stop - data.started) / 1000.0) : 1.0;
     wchar_t value[32];
-    if (data.started) {
+    if (data.showDamage && data.started) {
         swprintf(value, std::size(value), data.active ? L"Combat  %.1fs" : L"Last fight  %.1fs", elapsed);
         SelectObject(dc, caption);
         DrawTextLine(dc, value, {140, 0, right, HeaderHeight}, DT_RIGHT, data.active ? accent : quiet);
     }
     SelectObject(dc, caption);
-    if (!data.actorCount) {
+    if (!data.showDamage) {
+        if (!CooldownHeight(data.cooldowns))
+            DrawTextLine(dc, L"Waiting for companion Arts", {titleLeft, HeaderHeight, right, 62}, DT_LEFT, muted);
+    } else if (!data.actorCount) {
         const auto waiting = data.active ? L"Waiting for first hit" : L"Waiting for combat";
         DrawTextLine(dc, waiting, {titleLeft, HeaderHeight, right, 62}, DT_LEFT, muted);
     } else {
-        drawColumn(dpsRight, L"DPS", HeaderHeight, RowTop - 2, muted);
-        drawColumn(critRight, L"Crit %", HeaderHeight, RowTop - 2, muted);
-        drawColumn(highestRight, L"Highest hit", HeaderHeight, RowTop - 2, muted);
-        drawColumn(right, L"Total", HeaderHeight, RowTop - 2, muted);
-        SelectObject(dc, font);
+        drawColumn(dpsRight, L"DPS", HeaderHeight, RowTop - 2, muted, DT_NOCLIP);
+        drawColumn(critRight, L"Crit %", HeaderHeight, RowTop - 2, muted, DT_NOCLIP);
+        drawColumn(highestRight, L"Highest", HeaderHeight, RowTop - 2, muted, DT_NOCLIP);
+        drawColumn(right, L"Total", HeaderHeight, RowTop - 2, muted, DT_NOCLIP);
         for (unsigned rank = 0; rank < data.actorCount; ++rank) {
             const unsigned slot = order[rank];
             const auto& actor = data.actors[slot];
-            const auto style = StyleFor(actor.character);
+            const auto color = CharacterColor(actor.character);
             const int top = RowTop + static_cast<int>(rank) * RowPitch(dense);
             const int bottom = top + RowPitch(dense) - 4;
-            const int trackStart = 42;
+            const int trackStart = nameLeft;
             const int trackEnd = right + 4;
             const int fillEnd = trackStart + static_cast<int>(
                 std::round((trackEnd - trackStart) * bars.widths[slot]));
             Fill(dc, {trackStart, bottom - 3, trackEnd, bottom}, track);
             if (fillEnd > trackStart) {
-                Fill(dc, {trackStart, bottom - 3, fillEnd, bottom}, Blend(track, style.color, 82));
-                Fill(dc, {trackStart, bottom - 3, fillEnd, bottom - 2}, Blend(style.color, light, 30));
+                Fill(dc, {trackStart, bottom - 3, fillEnd, bottom}, Blend(track, color, 82));
+                Fill(dc, {trackStart, bottom - 3, fillEnd, bottom - 2}, Blend(color, light, 30));
             }
-            DrawGlyph(dc, 13, top + (bottom - top - 25) / 2, style);
+            DrawCharacterDot(dc, top, bottom - 4, color);
             const auto name = CharacterName(actor.character);
             swprintf(value, std::size(value), L"Member %u", slot + 1);
-            DrawTextLine(dc, name ? name : value, {50, top, dpsRight - 60, bottom - 4},
+            SelectObject(dc, font);
+            DrawTextLine(dc, name ? name : value, {nameLeft, top, dpsRight - 60, bottom - 4},
                 DT_LEFT | DT_END_ELLIPSIS, light);
+            SelectObject(dc, numbers);
             FormatAmount(value, actor.damage / elapsed, true);
             drawColumn(dpsRight, value, top, bottom - 4, dpsText);
             const double criticalPercent = actor.hits ? 100.0 * actor.criticalHits / actor.hits : 0.0;
@@ -800,6 +1016,71 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
             drawColumn(right, value, top, bottom - 4, damageText);
         }
     }
+    if (CooldownHeight(data.cooldowns)) {
+        static const auto statusIcons = LoadInstalledComboIcons();
+        const int top = data.showDamage ? StatsHeight(data.actorCount, dense) : HeaderHeight;
+        Fill(dc, {titleLeft, top, right, top + 1}, track);
+        SelectObject(dc, cooldownHeading);
+        constexpr COLORREF colors[]{RGB(241, 165, 190), RGB(183, 218, 145), RGB(253, 218, 141)};
+        constexpr ComboGlyph icons[]{ComboGlyph::Break, ComboGlyph::Topple, ComboGlyph::Daze};
+        DrawTextLine(dc, data.showDamage ? L"Combo Arts Cooldowns" : L"Companions",
+            {titleLeft, top + 2, right, top + CooldownHeaderHeight}, DT_LEFT, muted);
+        SelectObject(dc, font);
+        int y = top + CooldownHeaderHeight;
+        for (const auto& ally : data.cooldowns) {
+            if (!ally.character) continue;
+            const auto name = CharacterName(ally.character);
+            SIZE nameSize{};
+            GetTextExtentPoint32W(dc, name, static_cast<int>(std::wcslen(name)), &nameSize);
+            const int iconStart = nameLeft + nameSize.cx + 3;
+            DrawCharacterDot(dc, y, y + CooldownRowHeight, CharacterColor(ally.character));
+            DrawTextLine(dc, name, {nameLeft, y, iconStart, y + CooldownRowHeight}, DT_LEFT, light);
+            if (std::none_of(ally.combos.begin(), ally.combos.end(), [](const auto& combo) { return combo.equipped; })) {
+                DrawTextLine(dc, L"No tracked combo Arts", {iconStart, y, right, y + CooldownRowHeight},
+                    DT_LEFT, muted);
+            }
+            int x = iconStart;
+            for (size_t i = 0; i < ally.combos.size(); ++i) {
+                const auto& combo = ally.combos[i];
+                if (!combo.equipped) continue;
+                const bool bright = combo.state == ComboState::Ready || combo.state == ComboState::Chance;
+                const auto color = bright ? colors[i] : Blend(track, colors[i], 40);
+                const int iconY = y + (CooldownRowHeight - CooldownIconSize) / 2;
+                if (statusIcons.loaded)
+                    DrawSquareBitmap(dc, x, iconY, CooldownIconSize, StatusSize, StatusSize,
+                        (bright ? statusIcons.ready[i] : statusIcons.cooling[i]).data());
+                else
+                    DrawFallbackComboGlyph(dc, x, iconY, icons[i], color, CooldownIconSize);
+                x += CooldownIconSize;
+                wchar_t label[48]{};
+                FormatComboLabel(label, combo);
+                if (*label) {
+                    SelectObject(dc, caption);
+                    SIZE labelSize{};
+                    GetTextExtentPoint32W(dc, label, static_cast<int>(std::wcslen(label)), &labelSize);
+                    const int labelEnd = (std::min)(right, x + static_cast<int>(labelSize.cx) + 8);
+                    const bool timerOnly = combo.equipped == 1 &&
+                        (combo.state == ComboState::Cooling || combo.state == ComboState::CoolingRestricted);
+                    const auto labelColor = combo.state == ComboState::Chance ? gold :
+                        combo.state == ComboState::Ready ? RGB(190, 219, 162) : damageText;
+                    if (!timerOnly && labelEnd > x + 8) {
+                        const auto brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+                        const auto pen = SelectObject(dc, GetStockObject(NULL_PEN));
+                        SetDCBrushColor(dc, Blend(PanelBackground, labelColor, 13));
+                        RoundRect(dc, x, y + 5, labelEnd, y + CooldownRowHeight - 5, 8, 8);
+                        SelectObject(dc, pen);
+                        SelectObject(dc, brush);
+                    }
+                    DrawTextLine(dc, label, {x + 4, y, labelEnd - 4, y + CooldownRowHeight},
+                        DT_LEFT | DT_END_ELLIPSIS, labelColor);
+                    SelectObject(dc, font);
+                    x = labelEnd;
+                }
+                x += 6;
+            }
+            y += CooldownRowHeight;
+        }
+    }
     if (unlockedPanel) {
         SelectObject(dc, caption);
         DrawTextLine(dc, L"D-pad or arrows to move   B / F9 to lock", {titleLeft, area.bottom - FooterHeight,
@@ -808,7 +1089,17 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     SelectObject(dc, oldFont);
     DeleteObject(font);
     DeleteObject(caption);
-    if (clip) RestoreDC(dc, clip);
+    DeleteObject(numbers);
+    DeleteObject(cooldownHeading);
+    RestoreDC(dc, clip);
+    const auto border = CreateSolidBrush(unlockedPanel ? gold : RGB(143, 124, 102));
+    if (shape) {
+        FrameRgn(dc, shape, border, 1, 1);
+        DeleteObject(shape);
+    } else {
+        FrameRect(dc, &deviceArea, border);
+    }
+    DeleteObject(border);
 }
 
 LRESULT CALLBACK HudProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -816,7 +1107,7 @@ LRESULT CALLBACK HudProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) 
     if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (message == WM_SIZE && LOWORD(lparam) && HIWORD(lparam)) {
         const auto region = CreateRoundRectRgn(0, 0, LOWORD(lparam), HIWORD(lparam),
-            PanelCornerDiameter, PanelCornerDiameter);
+            OverlayPixels(PanelCornerDiameter), OverlayPixels(PanelCornerDiameter));
         if (region && !SetWindowRgn(hwnd, region, FALSE)) DeleteObject(region);
     }
     if (message != WM_PAINT) return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -897,15 +1188,17 @@ DWORD WINAPI HudThread(void*) {
         const auto now = GetTickCount64();
         if (now - lastProfileCheck >= 250) {
             lastProfileCheck = now;
-            const bool active = ProfileEnabled();
-            if (active != recording.load(std::memory_order_relaxed)) {
-                SetRecording(active);
-                Status("profile", active ? "enabled" : "disabled");
-                if (active) enabled = true;
-                keyboardMove = unlocked = false;
+            const auto active = ProfileFeatures();
+            const auto previous = features.load(std::memory_order_relaxed);
+            if (active != previous) {
+                SetFeatures(active);
+                Status("profile", active == (DamageFeature | CooldownFeature) ? "dps-and-cooldowns" :
+                    active == DamageFeature ? "dps" : active == CooldownFeature ? "cooldowns" : "disabled");
+                if (active && !previous) enabled = true;
+                if (!active || !previous) keyboardMove = unlocked = false;
             }
         }
-        const bool profileActive = recording.load(std::memory_order_relaxed);
+        const bool profileActive = features.load(std::memory_order_relaxed) != 0;
         const bool wantHotkeys = foreground && profileActive;
         if (wantHotkeys != hotkeysActive) {
             hotkeysActive = wantHotkeys;
@@ -935,7 +1228,7 @@ DWORD WINAPI HudThread(void*) {
             EnumWindows(FindGameWindow, reinterpret_cast<LPARAM>(&gameWindow));
             if (gameWindow) {
                 hud = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW |
-                    WS_EX_TRANSPARENT, className, L"Party DPS", WS_POPUP,
+                    WS_EX_TRANSPARENT, className, L"Xeno Combat Tools", WS_POPUP,
                     0, 0, PanelWidth, PanelHeight(0, compact, false), gameWindow, nullptr, instance, nullptr);
                 if (hud) {
                     SetLayeredWindowAttributes(hud, 0, static_cast<BYTE>(opacity), LWA_ALPHA);
@@ -999,7 +1292,8 @@ DWORD WINAPI HudThread(void*) {
         nudge.y += controllerInput.nudge.y;
         const auto paintInterval = barAnimation.moving ? 32ULL : 100ULL;
         if (now - lastPaint >= paintInterval) displayedMeter = Snapshot();
-        const int height = PanelHeight(displayedMeter.actorCount, compact, unlocked);
+        const int height = PanelHeight(displayedMeter.actorCount, compact, unlocked,
+            displayedMeter.cooldowns, displayedMeter.showDamage);
         if (show && (nudge.x || nudge.y)) {
             RECT client{};
             GetClientRect(gameWindow, &client);
@@ -1028,6 +1322,62 @@ DWORD WINAPI HudThread(void*) {
         Sleep(16);
     }
 }
+}
+
+void MonadoDpsCompanionCooldowns(Ctx* context) {
+    if (!(features.load(std::memory_order_relaxed) & CooldownFeature)) return;
+    // The playable update at 4D9640 holds its owner in x20. Sample after
+    // 4D9120 returns even when it skips the native recast step in the field.
+    const auto owner = context->x[20];
+    const auto battle = owner + 0x60;
+    if (Guest<uint64_t>(owner) != 0x7100BAF8E0ULL ||
+        Guest<uint64_t>(battle) != 0x7100BAF240ULL) return;
+    const auto row = Guest<uint32_t>(battle + 8);
+    if (!row || row > UINT16_MAX || !CharacterName(static_cast<uint16_t>(row))) return;
+    const auto manager = Guest<uint64_t>(Guest<uint64_t>(Guest<uint64_t>(owner + 8) + 8) + 0x38);
+    const auto world = WorldFromManager(manager);
+    if (!world) return;
+    const auto formation = ActiveFormation(world);
+    const auto member = std::find(formation.begin() + 1, formation.end(), row);
+    if (member == formation.end() || row == formation[0]) return;
+    const auto slot = static_cast<size_t>(member - formation.begin() - 1);
+    const auto now = GetTickCount64();
+    {
+        AcquireSRWLockShared(&lock);
+        const auto& last = latestCooldowns[slot];
+        const bool recent = last.character == row && last.world == world && now - last.sampledAt < 80;
+        ReleaseSRWLockShared(&lock);
+        if (recent) return;
+    }
+    // The Arts HUD reads 1 - remaining / total from the selected bank.
+    // The native update subtracts the simulation delta from remaining.
+    const auto bank = Guest<int32_t>(battle + 0x0c);
+    if (bank < 0 || bank > 1) return;
+    const auto arts = Guest<std::array<EquippedArt, 9>>(battle + 0x190 + bank * 0x480);
+    const auto character = static_cast<uint16_t>(row);
+    CompanionCooldowns sample{world, now, character, SummarizeComboArts(arts, ComboSetupActive(world, character))};
+    for (size_t i = 0; i < arts.size(); ++i) if (arts[i].equipped) sample.equippedArts[i] = arts[i].id;
+    if (std::none_of(sample.equippedArts.begin(), sample.equippedArts.end(), [](auto id) { return id != 0; })) return;
+    AcquireSRWLockExclusive(&lock);
+    auto& latest = latestCooldowns[slot];
+    const bool publish = (features.load(std::memory_order_relaxed) & CooldownFeature) && now >= latest.sampledAt;
+    const bool changedPalette = publish &&
+        (latest.world != world || latest.character != row || latest.equippedArts != sample.equippedArts);
+    if (publish) latest = sample;
+    ReleaseSRWLockExclusive(&lock);
+    if (changedPalette) {
+        char details[384]{};
+        int written = std::snprintf(details, sizeof(details), "row=%u bank=%d break=%.1f topple=%.1f daze=%.1f arts=",
+            static_cast<unsigned>(row), bank, sample.combos[0].seconds, sample.combos[1].seconds, sample.combos[2].seconds);
+        for (size_t i = 0; i < arts.size() && written > 0 && written < static_cast<int>(sizeof(details)); ++i) {
+            const auto& art = arts[i];
+            if (!sample.equippedArts[i]) continue;
+            written += std::snprintf(details + written, sizeof(details) - written, " %u:%u:%.1f:%.1f:%u",
+                static_cast<unsigned>(art.id), static_cast<unsigned>(art.reaction), art.remaining, art.total,
+                static_cast<unsigned>(art.flags));
+        }
+        Status("ai-arts", details);
+    }
 }
 
 void MonadoDpsController(Ctx* context) {
@@ -1059,15 +1409,15 @@ void MonadoDpsStart() {
     standalone = Environment(L"MONADO_DPS_STANDALONE") == L"1";
     profileMods = Environment(L"NXRT_FS_MODS");
     if (!standalone && !xc1dePort) {
-        if (profileMods.empty()) return;
+        const auto installed = InstalledPackage();
+        if (installed.empty()) return;
         const auto disabled = L"," + Environment(L"NXRT_MODS_DISABLED") + L",";
-        if (disabled.find(L",Party DPS,") != std::wstring::npos) return;
-        std::error_code error;
-        if (!std::filesystem::is_regular_file(profileMods / DpsPackage / L"cheats/BB7B2F62784F5FAA.txt", error))
-            return;
+        if (disabled.find(L"," + std::wstring(installed) + L",") != std::wstring::npos) return;
     }
-    SetRecording(ProfileEnabled());
-    Status("profile", recording.load(std::memory_order_relaxed) ? "startup-enabled" : "startup-disabled");
+    const auto active = ProfileFeatures();
+    SetFeatures(active);
+    Status("profile", active == (DamageFeature | CooldownFeature) ? "startup-dps-and-cooldowns" :
+        active == DamageFeature ? "startup-dps" : active == CooldownFeature ? "startup-cooldowns" : "startup-disabled");
     char value[8]{};
     trace = GetEnvironmentVariableA("MONADO_DPS_TRACE", value, sizeof(value)) != 0 && value[0] == '1';
     const auto length = GetFullPathNameW(MeterSettings, MAX_PATH, settingsFile, nullptr);
@@ -1077,12 +1427,35 @@ void MonadoDpsStart() {
 }
 
 void MonadoDpsObserveWorld(uint64_t world) {
-    if (recording.load(std::memory_order_relaxed) && world >= 0x2000000000ULL && world < 0x8000000000ULL)
+    if (features.load(std::memory_order_relaxed) && world >= 0x2000000000ULL && world < 0x8000000000ULL)
         observedWorld.store(world, std::memory_order_relaxed);
 }
 
+void MonadoDpsReadingEnemyName(bool reading) {
+    readingEnemyName = reading;
+}
+
+void MonadoDpsEnemyName(Ctx* context) {
+    if (!readingEnemyName || !(features.load(std::memory_order_relaxed) & DamageFeature)) return;
+    // The native target HUD has just resolved its localized BDAT text.
+    const auto world = observedWorld.load(std::memory_order_relaxed);
+    if (!world) return;
+    const auto bytes = Guest<std::array<char, 192>>(context->x[0]);
+    const auto end = std::find(bytes.begin(), bytes.end(), '\0');
+    if (end == bytes.begin() || end == bytes.end() ||
+        std::any_of(bytes.begin(), end, [](unsigned char c) { return c < 32; })) return;
+    std::array<wchar_t, 96> name{};
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(),
+            static_cast<int>(end - bytes.begin()), name.data(), static_cast<int>(name.size() - 1))) return;
+    AcquireSRWLockExclusive(&lock);
+    selectedEnemyName = name;
+    selectedEnemyWorld = world;
+    if (meter.active) meter.enemyName = name;
+    ReleaseSRWLockExclusive(&lock);
+}
+
 void MonadoDpsEncounter(Ctx* context, bool entering) {
-    if (!recording.load(std::memory_order_relaxed)) return;
+    if (!(features.load(std::memory_order_relaxed) & DamageFeature)) return;
     const Participant participant{
         Guest<uint32_t>(context->x[1] + 8),
         Guest<uint32_t>(context->x[2] + 8),
@@ -1090,7 +1463,7 @@ void MonadoDpsEncounter(Ctx* context, bool entering) {
     if (!participant.recipient || !participant.entity) return;
 
     AcquireSRWLockExclusive(&lock);
-    if (!recording.load(std::memory_order_relaxed)) {
+    if (!(features.load(std::memory_order_relaxed) & DamageFeature)) {
         ReleaseSRWLockExclusive(&lock);
         return;
     }
@@ -1112,7 +1485,7 @@ void MonadoDpsEncounter(Ctx* context, bool entering) {
 }
 
 void MonadoDpsBattleResult() {
-    if (!recording.load(std::memory_order_relaxed)) return;
+    if (!(features.load(std::memory_order_relaxed) & DamageFeature)) return;
     AcquireSRWLockExclusive(&lock);
     meter.participantCount = 0;
     Finish(meter.lastHit);
@@ -1120,7 +1493,7 @@ void MonadoDpsBattleResult() {
 }
 
 void MonadoDpsDamage(Ctx* context, bool direct) {
-    if (!recording.load(std::memory_order_relaxed)) return;
+    if (!(features.load(std::memory_order_relaxed) & DamageFeature)) return;
     const uint64_t frame = context->x[29];
     if (frame - context->x[31] != (direct ? 0x130 : 0x3bb0)) return;
     const auto payload = context->x[31] + (direct ? 0x10 : 0x50);
@@ -1140,7 +1513,7 @@ void MonadoDpsDamage(Ctx* context, bool direct) {
     const bool critical = (flags & CriticalHitFlag) != 0;
 
     AcquireSRWLockExclusive(&lock);
-    if (!recording.load(std::memory_order_relaxed)) {
+    if (!(features.load(std::memory_order_relaxed) & DamageFeature)) {
         ReleaseSRWLockExclusive(&lock);
         return;
     }

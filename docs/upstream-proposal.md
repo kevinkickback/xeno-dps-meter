@@ -17,8 +17,8 @@ The prototype ships as a source-only add-on that relinks the player’s existing
 
 ### Rendering and controls
 
-- Render via Monado Next's existing F1/ImGui renderer. Use the prototype’s compact panel, character styles, and layout order **DPS → Crit % → Highest hit → Total** as a reference. Anchor relative to the game viewport, hide using the game's field HUD state, and retain the last fight until the next encounter. The add-on’s separate Win32 overlay window is a reference implementation for rendering outside the runtime.
-- Integrate shortcuts with the runtime’s input mapping and focus checks so menu actions and game input keep their normal behavior. The prototype uses F8 to show or hide, F9 plus arrows to move, and a controller stick-click tap or hold with D-pad movement. Keep temporary visibility separate from the saved setting that enables recording. Make the position persistent and offer a reset beside the minimap if that fits the existing settings UI.
+- Render via Monado Next's existing F1/ImGui renderer. Use the prototype’s compact panel, character styles, and layout order **DPS → Crit % → Highest → Total** as a reference. Anchor relative to the game viewport, hide using the game's field HUD state, and retain the last fight until the next encounter. The add-on’s separate Win32 overlay window is a reference implementation for rendering outside the runtime.
+- Integrate shortcuts with the runtime’s input mapping and focus checks so menu actions and game input keep their normal behavior. The prototype uses F8 to show or hide, F9 plus arrows to move, and a controller stick-click tap or hold with D-pad movement. Keep temporary visibility separate from the saved setting that enables recording. Make the position persistent and offer a reset to the lower-left corner if that fits the existing settings UI.
 - Consider a per-build hook descriptor in the existing build configuration. Validate the guest build ID and required hooks before exposing the option. Built-in integration can remove the add-on’s no-op cheat entry, executable swap, and launcher marker updates.
 
 ### Suggested acceptance checks

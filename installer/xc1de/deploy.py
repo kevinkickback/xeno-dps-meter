@@ -129,7 +129,7 @@ def deploy(install):
     ):
         replace_bytes(engine / target, source.read_bytes())
     replace_bytes(setup, compiled)
-    print(f"Xeno DPS rebuild integration installed. Original setup and boot backup: {backup}")
+    print(f"Xeno Combat Tools rebuild integration installed. Original setup and boot backup: {backup}")
 
 
 def rebuild(install, setup):
@@ -147,7 +147,7 @@ def uninstall(install):
     setup = engine / "xc1de_setup.py"
     live = setup.read_bytes()
     if IMPORT.encode() not in live.replace(b"\r\n", b"\n"):
-        print("Xeno DPS is already uninstalled from this XC1DE game folder.")
+        print("Xeno Combat Tools is already uninstalled from this XC1DE game folder.")
         return
     original = install / "work/xeno-dps-xc1de-backup" / setup.name
     stock = original.read_bytes()
@@ -181,7 +181,7 @@ def uninstall(install):
     finally:
         candidate.unlink(missing_ok=True)
         temporary.unlink(missing_ok=True)
-    print("Xeno DPS removed and the stock XC1DE executable rebuilt with the current cheat settings.")
+    print("Xeno Combat Tools removed and the stock XC1DE executable rebuilt with the current cheat settings.")
 
 
 if __name__ == "__main__":
@@ -199,6 +199,6 @@ if __name__ == "__main__":
             deploy(install)
             if not args.deploy_only:
                 rebuild(install, install / "app/engine/xc1de_setup.py")
-                print("Installed Xeno DPS for XC1DE. Use the normal launcher and F8 to show or hide the meter.")
+                print("Installed Xeno Combat Tools for XC1DE. Use the normal launcher and F8 to show or hide the meter.")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
