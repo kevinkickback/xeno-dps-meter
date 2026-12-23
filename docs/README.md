@@ -14,7 +14,7 @@ Supports **Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4** with a completed *
 2. Run **Install Xeno Combat Tools.cmd**. Pick your recomp and select the game folder containing `xcde.exe` or `xc1de_boot.exe`.
 3. Start the game with your usual launcher. On Monado Next, choose the profile shown by the installer and enable **Show DPS Meter**, **Show Combo Arts Cooldowns**, or both under **F1 → Cheats → Xeno Combat Tools**. On XC1DE NS2 Recomp, both sections are available after installation.
 
-Custom folder names and drive letters work. If Monado Next’s launcher is in a separate folder, the installer may also ask for the folder containing `VERSION` and `tools`.
+If Monado Next’s launcher is in a separate folder, the installer may also ask for the folder containing `VERSION` and `tools`.
 
 To upgrade, run the new installer with the game closed. For Monado Next, select your existing meter profile in the launcher first so the installer can carry over its saved toggle. Both installers keep the meter’s saved position.
 
