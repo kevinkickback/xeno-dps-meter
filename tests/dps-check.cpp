@@ -233,5 +233,53 @@ int main() {
     Put(runner + 0x70, runner + 0x70);
     assert(ReadHudState(true) == HudState::Gameplay);
     assert(Snapshot().actors[0].damage == 150);
-    std::puts("PASS: controller chords, input filtering, move repeat, panel placement, visibility, and damage stats");
+
+    // The native hook reads the equipped bank for the current AI party
+    // slot, and discards samples from a previous formation or world.
+    constexpr uint64_t formationAddress = base + 0x9000;
+    constexpr uint64_t owner = base + 0x8000;
+    constexpr uint64_t battle = owner + 0x60;
+    constexpr uint64_t world = base + 0x1000;
+    Put<uint64_t>(0x7100bd0c30ULL, base + 0xb08);
+    Put<int32_t>(base + 0xb08, 5);
+    Put(base + 0x2300 + 40, formationAddress - 0x1545e0);
+    Put(formationAddress, std::array<uint16_t, 3>{1, 2, 4});
+    Put<uint64_t>(formationAddress + 0x18, 3);
+    Put<uint64_t>(owner, 0x7100baf8e0ULL);
+    Put(owner + 8, base + 0x9500);
+    Put(base + 0x9508, base + 0x9600);
+    Put(base + 0x9638, base);
+    Put<uint64_t>(battle, 0x7100baf240ULL);
+    Put<uint32_t>(battle + 8, 2);
+    Put<int32_t>(battle + 0x0c, 1);
+    std::array<EquippedArt, 9> arts{};
+    arts[0].id = arts[1].id = arts[2].id = arts[3].id = arts[4].id = arts[5].id = 21;
+    for (auto& art : arts) {
+        art.total = 20;
+        art.equipped = 1;
+        art.reaction = 16;
+    }
+    arts[1].remaining = 6.25F;
+    arts[2].remaining = 4.5F;
+    arts[3].equipped = 0;
+    arts[4].flags = 4;
+    arts[5].reaction = 15;
+    Put(battle + 0x190 + 0x480, arts);
+    Ctx cooldownContext{};
+    cooldownContext.x[20] = battle;
+    cooldownContext.x[21] = owner;
+    MonadoDpsObserveWorld(world);
+    MonadoDpsCompanionCooldowns(&cooldownContext);
+    const auto cooldowns = Snapshot().cooldowns;
+    assert(cooldowns[0].character == 2 && cooldowns[1].character == 0);
+    assert((cooldowns[0].seconds == std::array<float, 3>{-1, 4.5F, 0}));
+    assert(PanelHeight(3, false, true, cooldowns) == PanelHeight(3, false, true) + 45);
+    Put(formationAddress, std::array<uint16_t, 3>{2, 1, 4});
+    MonadoDpsCompanionCooldowns(&cooldownContext);
+    assert(!Snapshot().cooldowns[0].character);
+    assert(latestCooldowns[0].character == 2);
+    Put(formationAddress, std::array<uint16_t, 3>{1, 2, 4});
+    latestCooldowns[0].sampledAt = GetTickCount64() - 501;
+    assert(!Snapshot().cooldowns[0].character);
+    std::puts("PASS: controller input, placement, visibility, damage stats, and companion recast snapshots");
 }

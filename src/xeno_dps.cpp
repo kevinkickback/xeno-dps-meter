@@ -31,6 +31,16 @@ constexpr LONG DefaultX = -2;
 constexpr LONG DefaultY = -1;
 wchar_t settingsFile[MAX_PATH]{};
 
+struct CompanionCooldowns {
+    uint64_t world = 0;
+    ULONGLONG sampledAt = 0;
+    uint16_t character = 0;
+    std::array<float, 3> seconds{-1, -1, -1};
+};
+
+using CooldownRows = std::array<CompanionCooldowns, 2>;
+CooldownRows latestCooldowns{};
+
 struct Participant {
     uint32_t recipient;
     uint32_t entity;
@@ -55,6 +65,7 @@ struct Meter {
     unsigned participantCount;
     std::array<Actor, MaxActors> actors;
     unsigned actorCount;
+    CooldownRows cooldowns;
 };
 
 SRWLOCK lock = SRWLOCK_INIT;
@@ -118,6 +129,7 @@ void SetRecording(bool enabled) {
     if (enabled == recording.load(std::memory_order_relaxed)) return;
     AcquireSRWLockExclusive(&lock);
     meter = {};
+    latestCooldowns = {};
     observedWorld.store(0, std::memory_order_relaxed);
     lastDamageWorld.store(0, std::memory_order_relaxed);
     recording.store(enabled, std::memory_order_relaxed);
@@ -277,6 +289,52 @@ uint64_t WorldModule(uint64_t world, uint64_t indexSlot) {
     return Guest<uint64_t>(tables + 8 * index);
 }
 
+std::array<uint16_t, 3> ActiveFormation(uint64_t world) {
+    // B84D0 returns the party list in formation order. A0C20 takes the
+    // first three entries for the active party, and 4EB00C checks the leader.
+    const auto save = WorldModule(world, 0x7100BD0C30ULL);
+    if (!save) return {};
+    const auto party = save + 0x1545e0;
+    const auto count = Guest<uint64_t>(party + 0x18);
+    if (!count || count > 12) return {};
+    auto rows = Guest<std::array<uint16_t, 3>>(party);
+    for (size_t i = static_cast<size_t>(count); i < rows.size(); ++i) rows[i] = 0;
+    if (!rows[0]) return {};
+    return rows;
+}
+
+struct EquippedArt {
+    char beforeId[0x0c];
+    uint16_t id;
+    char beforeRemaining[0x0a];
+    float remaining;
+    float total;
+    char beforeReaction[0x14];
+    uint16_t reaction;
+    char beforeActive[0x3e];
+    uint32_t equipped;
+    char beforeFlags[7];
+    uint8_t flags;
+};
+static_assert(sizeof(EquippedArt) == 0x80);
+
+std::array<float, 3> EarliestComboArts(const std::array<EquippedArt, 9>& arts) {
+    std::array<float, 3> seconds{-1, -1, -1};
+    // BTL_bufflist rows for Break, Topple, and Daze. Slot 0 is the Talent Art.
+    constexpr uint16_t reactions[]{18, 16, 15};
+    for (size_t i = 1; i < arts.size(); ++i) {
+        const auto& art = arts[i];
+        if (!art.id || !art.equipped || (art.flags & 4)) continue;
+        if (!std::isfinite(art.remaining) || !std::isfinite(art.total) ||
+            art.total <= 0 || art.total > 300 || art.remaining < 0 || art.remaining > 300) continue;
+        for (size_t j = 0; j < seconds.size(); ++j) {
+            if (art.reaction == reactions[j] && (seconds[j] < 0 || art.remaining < seconds[j]))
+                seconds[j] = art.remaining;
+        }
+    }
+    return seconds;
+}
+
 uint16_t CharacterRow(Ctx* context, bool direct) {
     // 4FF460 uses 61CB70 / 51FC30 to resolve the handle. The party-record
     // constructor at 4E45C0 writes its BTL_pclist row at +0xAC.
@@ -420,13 +478,22 @@ BOOL CALLBACK FindGameWindow(HWND hwnd, LPARAM argument) {
 }
 
 Meter Snapshot() {
+    const auto world = observedWorld.load(std::memory_order_relaxed);
+    const auto party = ActiveFormation(world);
     AcquireSRWLockExclusive(&lock);
     const auto now = GetTickCount64();
     if (meter.active && now - meter.lastHit >= QuietMs) {
         meter.participantCount = 0;
         Finish(meter.lastHit);
     }
-    const Meter snapshot = meter;
+    Meter snapshot = meter;
+    for (size_t i = 0; i < snapshot.cooldowns.size(); ++i) {
+        const auto& sample = latestCooldowns[i];
+        if (sample.character && sample.character == party[i + 1] && sample.world == world &&
+            now - sample.sampledAt <= 500 &&
+            std::any_of(sample.seconds.begin(), sample.seconds.end(), [](float value) { return value >= 0; }))
+            snapshot.cooldowns[i] = sample;
+    }
     ReleaseSRWLockExclusive(&lock);
     return snapshot;
 }
@@ -636,11 +703,22 @@ void DrawGlyph(HDC dc, int x, int y, ActorStyle style) {
 constexpr int HeaderHeight = 33;
 constexpr int RowTop = 55;
 constexpr int FooterHeight = 24;
+constexpr int CooldownHeaderHeight = 20;
+constexpr int CooldownRowHeight = 20;
 
 int RowPitch(bool dense) { return dense ? 27 : 32; }
 
-int PanelHeight(unsigned actors, bool dense, bool moving) {
-    return (actors ? RowTop + RowPitch(dense) * static_cast<int>(actors) + 6 : 64)
+int StatsHeight(unsigned actors, bool dense) {
+    return actors ? RowTop + RowPitch(dense) * static_cast<int>(actors) + 6 : 64;
+}
+
+int CooldownHeight(const CooldownRows& rows) {
+    const auto count = std::count_if(rows.begin(), rows.end(), [](const auto& row) { return row.character != 0; });
+    return count ? CooldownHeaderHeight + CooldownRowHeight * static_cast<int>(count) + 5 : 0;
+}
+
+int PanelHeight(unsigned actors, bool dense, bool moving, const CooldownRows& rows = {}) {
+    return StatsHeight(actors, dense) + CooldownHeight(rows)
         + (moving ? FooterHeight : 0);
 }
 
@@ -798,6 +876,34 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
             drawColumn(highestRight, value, top, bottom - 4, damageText);
             FormatAmount(value, static_cast<double>(actor.damage), false);
             drawColumn(right, value, top, bottom - 4, damageText);
+        }
+    }
+    if (CooldownHeight(data.cooldowns)) {
+        const int top = StatsHeight(data.actorCount, dense);
+        Fill(dc, {titleLeft, top, right, top + 1}, track);
+        SelectObject(dc, caption);
+        constexpr const wchar_t* labels[]{L"Break", L"Topple", L"Daze"};
+        constexpr COLORREF colors[]{RGB(241, 165, 190), RGB(183, 218, 145), RGB(253, 218, 141)};
+        const int columns[]{right - 158, right - 79, right};
+        DrawTextLine(dc, L"AI Arts", {titleLeft, top + 2, columns[0] - 74, top + CooldownHeaderHeight}, DT_LEFT, muted);
+        for (size_t i = 0; i < std::size(labels); ++i)
+            drawColumn(columns[i], labels[i], top + 2, top + CooldownHeaderHeight, colors[i]);
+        int y = top + CooldownHeaderHeight;
+        for (const auto& ally : data.cooldowns) {
+            if (!ally.character) continue;
+            DrawTextLine(dc, CharacterName(ally.character), {titleLeft, y, columns[0] - 74, y + CooldownRowHeight},
+                DT_LEFT | DT_END_ELLIPSIS, light);
+            for (size_t i = 0; i < ally.seconds.size(); ++i) {
+                const auto seconds = ally.seconds[i];
+                if (seconds < 0) continue;
+                if (seconds == 0) {
+                    drawColumn(columns[i], L"Ready", y, y + CooldownRowHeight, colors[i]);
+                } else {
+                    swprintf(value, std::size(value), L"%.1f s", (std::max)(0.1F, seconds));
+                    drawColumn(columns[i], value, y, y + CooldownRowHeight, damageText);
+                }
+            }
+            y += CooldownRowHeight;
         }
     }
     if (unlockedPanel) {
@@ -999,7 +1105,7 @@ DWORD WINAPI HudThread(void*) {
         nudge.y += controllerInput.nudge.y;
         const auto paintInterval = barAnimation.moving ? 32ULL : 100ULL;
         if (now - lastPaint >= paintInterval) displayedMeter = Snapshot();
-        const int height = PanelHeight(displayedMeter.actorCount, compact, unlocked);
+        const int height = PanelHeight(displayedMeter.actorCount, compact, unlocked, displayedMeter.cooldowns);
         if (show && (nudge.x || nudge.y)) {
             RECT client{};
             GetClientRect(gameWindow, &client);
@@ -1028,6 +1134,43 @@ DWORD WINAPI HudThread(void*) {
         Sleep(16);
     }
 }
+}
+
+void MonadoDpsCompanionCooldowns(Ctx* context) {
+    if (!recording.load(std::memory_order_relaxed)) return;
+    // 4D9120 calls the native cooldown update with the battle data in x20
+    // and its owner in x21. 5171A0 constructs this specific playable type.
+    const auto owner = context->x[21];
+    const auto battle = context->x[20];
+    if (battle != owner + 0x60 || Guest<uint64_t>(owner) != 0x7100BAF8E0ULL ||
+        Guest<uint64_t>(battle) != 0x7100BAF240ULL) return;
+    const auto row = Guest<uint32_t>(battle + 8);
+    if (!row || row > UINT16_MAX || !CharacterName(static_cast<uint16_t>(row))) return;
+    const auto manager = Guest<uint64_t>(Guest<uint64_t>(Guest<uint64_t>(owner + 8) + 8) + 0x38);
+    const auto world = WorldFromManager(manager);
+    if (!world) return;
+    const auto formation = ActiveFormation(world);
+    const auto member = std::find(formation.begin() + 1, formation.end(), row);
+    if (member == formation.end() || row == formation[0]) return;
+    const auto slot = static_cast<size_t>(member - formation.begin() - 1);
+    const auto now = GetTickCount64();
+    {
+        AcquireSRWLockShared(&lock);
+        const auto& last = latestCooldowns[slot];
+        const bool recent = last.character == row && last.world == world && now - last.sampledAt < 80;
+        ReleaseSRWLockShared(&lock);
+        if (recent) return;
+    }
+    // The Arts HUD reads 1 - remaining / total from the selected bank.
+    // The native update subtracts the simulation delta from remaining.
+    const auto bank = Guest<int32_t>(battle + 0x0c);
+    if (bank < 0 || bank > 1) return;
+    const auto arts = Guest<std::array<EquippedArt, 9>>(battle + 0x190 + bank * 0x480);
+    const CompanionCooldowns sample{world, now, static_cast<uint16_t>(row), EarliestComboArts(arts)};
+    AcquireSRWLockExclusive(&lock);
+    auto& latest = latestCooldowns[slot];
+    if (now >= latest.sampledAt) latest = sample;
+    ReleaseSRWLockExclusive(&lock);
 }
 
 void MonadoDpsController(Ctx* context) {

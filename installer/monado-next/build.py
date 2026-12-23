@@ -28,7 +28,7 @@ include = baseline / "third_party/nxrecomp/recomp/include"
 stub = baseline / "xc2/src/xc2_stub.cpp"
 sys.path.insert(0, str(baseline / "tools/python/Lib/site-packages"))
 sys.path.insert(0, str(root / 'src'))
-from xeno_dps_signatures import verify_main
+from xeno_dps_signatures import COOLDOWN_UPDATE, verify_main
 
 if not __debug__:
     raise SystemExit("Compatibility checks require Python to run without optimization.")
@@ -43,6 +43,7 @@ objroot = root / "obj"
 objroot.mkdir(exist_ok=True)
 destination.mkdir(exist_ok=True)
 edits = {
+    COOLDOWN_UPDATE: COOLDOWN_UPDATE + '\n  MonadoDpsCompanionCooldowns(c);',
     'nx_site_inline(c, 0x71004fe470ULL);': 'nx_site_inline(c, 0x71004fe470ULL); MonadoDpsDamage(c, true);',
     'nx_site_inline(c, 0x71004fc8a4ULL);': 'nx_site_inline(c, 0x71004fc8a4ULL); MonadoDpsDamage(c, false);',
     'void f_7100400350(Ctx *__restrict c) {': 'void f_7100400350(Ctx *__restrict c) {\n  MonadoDpsEncounter(c, true);',
@@ -84,7 +85,8 @@ for shard in sorted(lift.glob('c_*.cpp')):
     source = objroot / shard.name
     source.write_text(
         '#include <nxrecomp/ctx.h>\nvoid MonadoDpsDamage(Ctx*, bool);\nvoid MonadoDpsEncounter(Ctx*, bool);\n'
-        'void MonadoDpsBattleResult();\nvoid MonadoDpsObserveWorld(uint64_t);\nvoid MonadoDpsController(Ctx*);\n' + body,
+        'void MonadoDpsBattleResult();\nvoid MonadoDpsObserveWorld(uint64_t);\n'
+        'void MonadoDpsController(Ctx*);\nvoid MonadoDpsCompanionCooldowns(Ctx*);\n' + body,
         encoding='utf-8',
     )
     replacements[shard.stem] = source.with_suffix('.o')
