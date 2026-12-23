@@ -44,14 +44,14 @@ jobs:
           sha256sum --check "$ARCHIVE.sha256"
           gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "Xeno DPS Meter $GITHUB_REF_NAME" --notes-file - <<'EOF'
-          Xeno DPS Meter supports Monado Next 0.1.7 and XC1DE NS2 Recomp 0.0.4 on Windows with Xenoblade Chronicles: Definitive Edition – Nintendo Switch 2 Edition 2.0.0.
+            --title "Xeno Combat Tools $GITHUB_REF_NAME" --notes-file - <<'EOF'
+          Xeno Combat Tools supports Monado Next 0.1.7 and XC1DE NS2 Recomp 0.0.4 on Windows with Xenoblade Chronicles: Definitive Edition – Nintendo Switch 2 Edition 2.0.0.
 
           - Combo Arts Cooldowns shows companion Break, Topple, and Daze readiness, including duplicate-Art counts, setup requirements, and chance-based effects.
           - The DPS header follows the selected enemy and keeps its name in the last-fight summary.
           - The updated panel defaults to the bottom-left corner. Upgrades keep existing saved positions.
 
-          Download the Xeno DPS Meter ZIP below, extract it, and run **Install Party DPS.cmd**.
+          Download the Xeno Combat Tools ZIP below, extract it, and run **Install Xeno Combat Tools.cmd**.
           Select your recomp and game folder, then use your usual launcher. On Monado Next, the two display toggles are under **F1 → Cheats → Xeno Combat Tools**.
 
           The ZIP comes with a SHA-256 checksum and GitHub build provenance.

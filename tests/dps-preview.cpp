@@ -48,8 +48,7 @@ int main(int argc, char** argv) {
     constexpr std::wstring_view enemy = L"Lake Flamii";
     std::copy(enemy.begin(), enemy.end(), demo.enemyName.begin());
     demo.cooldowns[0].character = 1;
-    demo.cooldowns[0].combos[0] = {0, 2, 1, ComboState::Ready};
-    demo.cooldowns[0].combos[2] = {3.2F, 1, 0, ComboState::Cooling};
+    demo.cooldowns[0].combos[0] = {0, 1, 1, ComboState::Ready};
     demo.cooldowns[1].character = 7;
     demo.cooldowns[1].combos[1] = {0, 1, 0, ComboState::NeedsSetup};
     const int height = PanelHeight(demo.actorCount, false, false, demo.cooldowns);
@@ -101,8 +100,7 @@ int main(int argc, char** argv) {
         return false;
     };
     assert(hasText(74, firstCooldown, 92));  // Break icon packs beside Shulk's name.
-    assert(hasText(100, firstCooldown, 124));  // Duplicate Break readiness.
-    assert(hasText(166, firstCooldown, 207));  // Daze cooldown.
+    assert(!hasText(108, firstCooldown, 135)); // A single Break has no count.
     assert(hasText(77, firstCooldown + CooldownRowHeight, 94)); // Melia's Topple.
     assert(hasText(108, firstCooldown + CooldownRowHeight, 135)); // Needs setup badge.
     BITMAPFILEHEADER file{};

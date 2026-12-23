@@ -130,9 +130,9 @@ $ownsLock = $false
 try {
     try { $ownsLock = $lock.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $ownsLock = $true }
-    if (!$ownsLock) { throw 'Another Party DPS installation is in progress.' }
+    if (!$ownsLock) { throw 'Another Xeno Combat Tools installation is in progress.' }
     if ((Get-Content -LiteralPath (Join-Path $package 'VERSION') -Raw).Trim() -ne '0.1.7') {
-        throw 'Xeno DPS Meter supports Monado Next 0.1.7 with the checked 2.0.0 game build.'
+        throw 'Xeno Combat Tools supports Monado Next 0.1.7 with the checked 2.0.0 game build.'
     }
     if ((Hash (Join-Path $package 'config/sites-main.txt')) -ne $siteHash) {
         throw 'The selected Monado Next package uses a different hook configuration.'

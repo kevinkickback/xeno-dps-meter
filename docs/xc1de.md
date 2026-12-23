@@ -1,4 +1,4 @@
-# XC1DE NS2 Recomp port
+# Xeno Combat Tools for XC1DE NS2 Recomp
 
 This adapter targets MorpheusCode117’s **XC1DE NS2 Recomp 0.0.4** Windows package and the checked **Switch 2 Edition 2.0.0** game build. It uses the normal launcher and gives the meter its own `xeno-dps.ini` for position and display preferences.
 
@@ -8,7 +8,7 @@ This adapter targets MorpheusCode117’s **XC1DE NS2 Recomp 0.0.4** Windows pack
 
 ## Local deployment
 
-With the game closed, run **Install Party DPS.cmd**, choose **XC1DE NS2 Recomp**, and select its game folder. The installer runs an offline rebuild and saves the original setup script, boot executable, and build manifest under `work/xeno-dps-xc1de-backup` in the installation.
+With the game closed, run **Install Xeno Combat Tools.cmd**, choose **XC1DE NS2 Recomp**, and select its game folder. The installer runs an offline rebuild and saves the original setup script, boot executable, and build manifest under `work/xeno-dps-xc1de-backup` in the installation.
 
 For an offline rebuild that skips game and shader startup, run the following from the game folder:
 
@@ -18,4 +18,4 @@ For an offline rebuild that skips game and shader startup, run the following fro
 
 The adapter verifies the base and active patched ExeFS instructions, then links modified copies of the required lifted C++ shards against the existing runtime. It checks that the package runtime matches the installed DLL and leaves the installed DLL in place. It reads finalized damage after the verified party-damage cheat routines. A patch that changes a guarded instruction in an unrecognized way stops the rebuild with the conflicting offset.
 
-To remove the meter, run **Uninstall Party DPS.cmd**. It restores the original setup script and rebuilds the stock executable from the current cheat selection while preserving the existing runtime DLL.
+To remove the meter, run **Uninstall Xeno Combat Tools.cmd**. It restores the original setup script and rebuilds the stock executable from the current cheat selection while preserving the existing runtime DLL.

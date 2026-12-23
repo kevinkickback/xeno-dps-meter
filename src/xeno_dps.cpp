@@ -954,11 +954,11 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     const int dpsRight = right - 205;
     const int critRight = right - 141;
     const int highestRight = right - 56;
-    const auto drawColumn = [&](int columnRight, const wchar_t* text, int top, int bottom, COLORREF color) {
-        DrawTextLine(dc, text, {columnRight - 72, top, columnRight, bottom}, DT_RIGHT, color);
+    const auto drawColumn = [&](int columnRight, const wchar_t* text, int top, int bottom, COLORREF color, UINT flags = 0) {
+        DrawTextLine(dc, text, {columnRight - 72, top, columnRight, bottom}, DT_RIGHT | flags, color);
     };
     const auto title = !data.showDamage ? L"Combo Arts Cooldowns" :
-        data.enemyName[0] ? data.enemyName.data() : L"Party DPS";
+        data.enemyName[0] ? data.enemyName.data() : L"Combat Meter";
     if (!data.showDamage) SelectObject(dc, cooldownHeading);
     DrawTextLine(dc, title, {titleLeft, 0, right - (data.showDamage && data.started ? 120 : 0), HeaderHeight},
         DT_LEFT | DT_END_ELLIPSIS, accent);
@@ -979,10 +979,10 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
         const auto waiting = data.active ? L"Waiting for first hit" : L"Waiting for combat";
         DrawTextLine(dc, waiting, {titleLeft, HeaderHeight, right, 62}, DT_LEFT, muted);
     } else {
-        drawColumn(dpsRight, L"DPS", HeaderHeight, RowTop - 2, muted);
-        drawColumn(critRight, L"Crit %", HeaderHeight, RowTop - 2, muted);
-        drawColumn(highestRight, L"Highest", HeaderHeight, RowTop - 2, muted);
-        drawColumn(right, L"Total", HeaderHeight, RowTop - 2, muted);
+        drawColumn(dpsRight, L"DPS", HeaderHeight, RowTop - 2, muted, DT_NOCLIP);
+        drawColumn(critRight, L"Crit %", HeaderHeight, RowTop - 2, muted, DT_NOCLIP);
+        drawColumn(highestRight, L"Highest", HeaderHeight, RowTop - 2, muted, DT_NOCLIP);
+        drawColumn(right, L"Total", HeaderHeight, RowTop - 2, muted, DT_NOCLIP);
         for (unsigned rank = 0; rank < data.actorCount; ++rank) {
             const unsigned slot = order[rank];
             const auto& actor = data.actors[slot];
@@ -1228,7 +1228,7 @@ DWORD WINAPI HudThread(void*) {
             EnumWindows(FindGameWindow, reinterpret_cast<LPARAM>(&gameWindow));
             if (gameWindow) {
                 hud = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW |
-                    WS_EX_TRANSPARENT, className, L"Party DPS", WS_POPUP,
+                    WS_EX_TRANSPARENT, className, L"Xeno Combat Tools", WS_POPUP,
                     0, 0, PanelWidth, PanelHeight(0, compact, false), gameWindow, nullptr, instance, nullptr);
                 if (hud) {
                     SetLayeredWindowAttributes(hud, 0, static_cast<BYTE>(opacity), LWA_ALPHA);

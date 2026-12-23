@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build the source-only Xeno DPS Meter release archive from an explicit file list."""
+"""Build the source-only Xeno Combat Tools release archive from an explicit file list."""
 
 import argparse
 from pathlib import Path
@@ -9,14 +9,14 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 FILES = (
     "LICENSE",
-    "Install Party DPS.cmd",
-    "Uninstall Party DPS.cmd",
+    "Install Xeno Combat Tools.cmd",
+    "Uninstall Xeno Combat Tools.cmd",
     "docs/README.md",
     "docs/images/dps-meter.png",
     "docs/monado-next.md",
     "docs/xc1de.md",
-    "installer/Manage Xeno DPS.ps1",
-    "installer/monado-next/Install Monado DPS.ps1",
+    "installer/Manage Xeno Combat Tools.ps1",
+    "installer/monado-next/Install Monado Combat Tools.ps1",
     "installer/monado-next/build.py",
     "installer/monado-next/BB7B2F62784F5FAA.txt",
     "installer/xc1de/deploy.py",
@@ -34,7 +34,7 @@ if __name__ == "__main__":
         parser.error("--version must use MAJOR.MINOR.PATCH")
 
     root = Path(__file__).resolve().parents[1]
-    folder = f"Xeno-DPS-Meter-{args.version}"
+    folder = f"Xeno-Combat-Tools-{args.version}"
     destination = root / "dist" / f"{folder}.zip"
     contents = []
     for name in FILES:
