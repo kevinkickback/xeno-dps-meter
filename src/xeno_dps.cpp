@@ -334,7 +334,9 @@ std::array<float, 3> EarliestComboArts(const std::array<EquippedArt, 9>& arts) {
     constexpr uint16_t reactions[]{18, 16, 15};
     for (size_t i = 1; i < arts.size(); ++i) {
         const auto& art = arts[i];
-        if (!art.id || !art.equipped || (art.flags & 4)) continue;
+        // Flag 0x04 selects the native rate-adjusted recast path. Ordinary
+        // party Arts use it and still report remaining time in this field.
+        if (!art.id || !art.equipped) continue;
         if (!std::isfinite(art.remaining) || !std::isfinite(art.total) ||
             art.total <= 0 || art.total > 300 || art.remaining < 0 || art.remaining > 300) continue;
         for (size_t j = 0; j < seconds.size(); ++j) {

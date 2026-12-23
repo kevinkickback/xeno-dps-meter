@@ -266,7 +266,8 @@ int main() {
     arts[1].remaining = 6.25F;
     arts[2].remaining = 4.5F;
     arts[3].equipped = 0;
-    arts[4].flags = 4;
+    arts[4].flags = 4; // Live Wild Down (Art 21) uses rate-adjusted recast.
+    arts[4].remaining = 2.25F;
     arts[5].reaction = 15;
     Put(battle + 0x190 + 0x480, arts);
     Ctx cooldownContext{};
@@ -275,7 +276,11 @@ int main() {
     MonadoDpsCompanionCooldowns(&cooldownContext);
     const auto cooldowns = Snapshot().cooldowns;
     assert(cooldowns[0].character == 2 && cooldowns[1].character == 0);
-    assert((cooldowns[0].seconds == std::array<float, 3>{-1, 4.5F, 0}));
+    assert((cooldowns[0].seconds == std::array<float, 3>{-1, 2.25F, 0}));
+    std::array<EquippedArt, 9> shulk{};
+    shulk[0] = EquippedArt{.id = 2, .reaction = 18, .equipped = 1, .flags = 12};
+    shulk[1] = EquippedArt{.id = 18, .remaining = 0, .total = 30, .reaction = 18, .equipped = 1, .flags = 4};
+    assert((EarliestComboArts(shulk) == std::array<float, 3>{0, -1, -1}));
     assert(PanelHeight(3, false, true, cooldowns) == PanelHeight(3, false, true) + 45);
     SetFeatures(CooldownFeature);
     assert(!Snapshot().showDamage && Snapshot().cooldowns[0].character == 2);
