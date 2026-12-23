@@ -12,7 +12,7 @@ FILES = (
     "Install Xeno Combat Tools.cmd",
     "Uninstall Xeno Combat Tools.cmd",
     "docs/README.md",
-    "docs/images/dps-meter.png",
+    "docs/images/header.png",
     "docs/monado-next.md",
     "docs/xc1de.md",
     "installer/Manage Xeno Combat Tools.ps1",

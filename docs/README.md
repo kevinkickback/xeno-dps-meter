@@ -1,8 +1,4 @@
-<div align="center">
-  <img src="images/dps-meter.png" alt="Xeno Combat Tools in battle with Shulk's Daze on cooldown" width="499">
-  <h1>Xeno Combat Tools</h1>
-  <p><strong>A party damage meter and companion Art cooldowns for Xenoblade Chronicles: Definitive Edition on Windows</strong></p>
-</div>
+![Xeno Combat Tools, with the party damage meter and combo Art cooldowns](images/header.png)
 
 ## ✨ Features
 
