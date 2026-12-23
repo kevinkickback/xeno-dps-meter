@@ -42,12 +42,18 @@ int main() {
     assert(ProfileFeatures());
     SetFeatures(DamageFeature | CooldownFeature);
     const RECT view{0, 0, 2560, 1440};
-    const POINT place = PanelOffset({DefaultX, DefaultY}, view, PanelHeight(3, false, false));
-    assert(place.x + PanelWidth == 2202 && place.y == 40);
+    const int height = PanelHeight(3, false, false);
+    const POINT place = PanelOffset({DefaultX, DefaultY}, view, height);
+    assert(place.x == 16 && place.y + height == view.bottom - 16);
+    const int tallerHeight = PanelHeight(3, false, true);
+    const POINT taller = PanelOffset({DefaultX, DefaultY}, view, tallerHeight);
+    assert(taller.x == place.x && taller.y + tallerHeight == place.y + height);
+    const POINT clipped = PanelOffset({DefaultX, DefaultY}, {0, 320, 180}, height);
+    assert(clipped.x == 0 && clipped.y == 0);
     const POINT custom = PanelOffset({700, 91}, view, PanelHeight(3, false, true));
     assert(custom.x + PanelWidth == 700 + SavedPositionWidth && custom.y == 91);
-    const POINT configured = PanelOffset({1874, 40}, view, PanelHeight(3, false, false));
-    assert(configured.x == place.x && configured.y == place.y);
+    const POINT configured = PanelOffset({187, 1128}, view, height);
+    assert(configured.x == 16 && configured.y == 1128);
     assert(PanelWidth == 499 && PanelHeight(3, false, false) == 188);
 
     ControllerShortcuts pad;

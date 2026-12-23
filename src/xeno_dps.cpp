@@ -31,6 +31,7 @@ constexpr int SavedPositionWidth = 328;
 constexpr int PanelCornerDiameter = 22;
 constexpr LONG DefaultX = -2;
 constexpr LONG DefaultY = -1;
+constexpr LONG DefaultInset = 16;
 wchar_t settingsFile[MAX_PATH]{};
 
 struct CompanionCooldowns {
@@ -721,22 +722,22 @@ void DrawGlyph(HDC dc, int x, int y, ActorStyle style, int size = 22) {
     };
     switch (style.glyph) {
     case Glyph::Blade:
-        stroke(5, 17, 17, 5);
-        stroke(6, 11, 11, 16);
-        stroke(12, 5, 17, 5);
-        stroke(17, 5, 17, 10);
+        path({{8, 12}, {16, 4}, {19, 3}, {18, 7}, {10, 14}});
+        stroke(6, 10, 12, 16);
+        stroke(9, 13, 4, 18);
+        stroke(3, 17, 5, 19);
         break;
-    case Glyph::Shield: {
-        const POINT shield[]{{x + 11, y + 5}, {x + 17, y + 7}, {x + 16, y + 13},
-            {x + 11, y + 18}, {x + 6, y + 13}, {x + 5, y + 7}};
-        Polygon(dc, shield, static_cast<int>(std::size(shield)));
+    case Glyph::Shield:
+        path({{11, 4}, {17, 7}, {17, 12}, {15, 15}, {11, 18},
+            {7, 15}, {5, 12}, {5, 7}, {11, 4}});
         break;
-    }
     case Glyph::Daggers:
-        path({{4, 13}, {10, 7}, {11, 3}, {7, 5}, {6, 10}});
-        path({{10, 19}, {16, 13}, {18, 7}, {14, 9}, {11, 15}});
-        stroke(3, 9, 8, 14);
-        stroke(9, 15, 14, 20);
+        path({{5, 9}, {5, 6}, {10, 2}, {10, 6}, {7, 10}});
+        stroke(3, 8, 9, 11);
+        stroke(6, 10, 3, 15);
+        path({{14, 14}, {14, 11}, {19, 7}, {19, 11}, {16, 15}});
+        stroke(12, 13, 18, 16);
+        stroke(15, 15, 12, 20);
         break;
     case Glyph::Katana:
         path({{4, 18}, {10, 14}, {15, 9}, {17, 4}, {13, 6}, {9, 10}, {8, 13}});
@@ -867,7 +868,7 @@ constexpr int RowTop = 55;
 constexpr int FooterHeight = 24;
 constexpr int CooldownHeaderHeight = 26;
 constexpr int CooldownRowHeight = 30;
-constexpr int CooldownIconSize = 30;
+constexpr int CooldownIconSize = 27;
 
 int RowPitch(bool dense) { return dense ? 27 : 32; }
 
@@ -893,12 +894,12 @@ int PanelHeight(unsigned actors, bool dense, bool moving, const CooldownRows& ro
 POINT PanelOffset(POINT saved, RECT client, int height) {
     const auto limitX = (std::max)(0L, client.right - PanelWidth);
     const auto limitY = (std::max)(0L, client.bottom - height);
-    const auto defaultGap = MulDiv(358, client.bottom, 1440);
-    const auto top = static_cast<LONG>(MulDiv(40, client.bottom, 1440));
-    const auto right = saved.x == DefaultX ? defaultGap : 16;
+    const auto x = saved.x == DefaultX ? DefaultInset :
+        saved.x < 0 ? limitX - DefaultInset : saved.x - (PanelWidth - SavedPositionWidth);
+    const auto y = saved.y < 0 ? limitY - DefaultInset : saved.y;
     return {
-        std::clamp(saved.x < 0 ? limitX - right : saved.x - (PanelWidth - SavedPositionWidth), 0L, limitX),
-        std::clamp(saved.y < 0 ? top : saved.y, 0L, limitY),
+        std::clamp(x, 0L, limitX),
+        std::clamp(y, 0L, limitY),
     };
 }
 
@@ -979,10 +980,14 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     }
     Fill(dc, {0, HeaderHeight - 1, area.right, HeaderHeight}, RGB(95, 79, 65));
 
-    const auto font = CreateFontW(-15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    const auto caption = CreateFontW(-12, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    const auto makeFont = [](int pixels, int weight) {
+        return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    };
+    const auto font = makeFont(15, FW_SEMIBOLD);
+    const auto caption = makeFont(13, FW_MEDIUM);
+    const auto numbers = makeFont(16, FW_SEMIBOLD);
+    const auto cooldownHeading = makeFont(14, FW_SEMIBOLD);
     const auto oldFont = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     const auto order = UpdateBars(data, bars, now);
@@ -996,6 +1001,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     };
     const auto title = !data.showDamage ? L"Combo Arts Cooldowns" :
         data.enemyName[0] ? data.enemyName.data() : L"Party DPS";
+    if (!data.showDamage) SelectObject(dc, cooldownHeading);
     DrawTextLine(dc, title, {titleLeft, 0, right - (data.showDamage && data.started ? 120 : 0), HeaderHeight},
         DT_LEFT | DT_END_ELLIPSIS, accent);
     const auto stop = data.active ? data.lastHit : data.ended;
@@ -1019,7 +1025,6 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
         drawColumn(critRight, L"Crit %", HeaderHeight, RowTop - 2, muted);
         drawColumn(highestRight, L"Highest hit", HeaderHeight, RowTop - 2, muted);
         drawColumn(right, L"Total", HeaderHeight, RowTop - 2, muted);
-        SelectObject(dc, font);
         for (unsigned rank = 0; rank < data.actorCount; ++rank) {
             const unsigned slot = order[rank];
             const auto& actor = data.actors[slot];
@@ -1035,11 +1040,16 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
                 Fill(dc, {trackStart, bottom - 3, fillEnd, bottom}, Blend(track, style.color, 82));
                 Fill(dc, {trackStart, bottom - 3, fillEnd, bottom - 2}, Blend(style.color, light, 30));
             }
-            DrawGlyph(dc, 13, top + (bottom - top - 25) / 2, style);
+            const bool largerIcon = style.glyph == Glyph::Blade ||
+                style.glyph == Glyph::Daggers || style.glyph == Glyph::Shield;
+            const int iconSize = largerIcon ? 24 : 22;
+            DrawGlyph(dc, 24 - iconSize / 2, top + (bottom - top - 4 - iconSize) / 2, style, iconSize);
             const auto name = CharacterName(actor.character);
             swprintf(value, std::size(value), L"Member %u", slot + 1);
+            SelectObject(dc, font);
             DrawTextLine(dc, name ? name : value, {50, top, dpsRight - 60, bottom - 4},
                 DT_LEFT | DT_END_ELLIPSIS, light);
+            SelectObject(dc, numbers);
             FormatAmount(value, actor.damage / elapsed, true);
             drawColumn(dpsRight, value, top, bottom - 4, dpsText);
             const double criticalPercent = actor.hits ? 100.0 * actor.criticalHits / actor.hits : 0.0;
@@ -1055,12 +1065,12 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
         static const auto statusIcons = LoadInstalledComboIcons();
         const int top = data.showDamage ? StatsHeight(data.actorCount, dense) : HeaderHeight;
         Fill(dc, {titleLeft, top, right, top + 1}, track);
-        // Use the same readable size and weight as the main meter rows.
-        SelectObject(dc, font);
+        SelectObject(dc, cooldownHeading);
         constexpr COLORREF colors[]{RGB(241, 165, 190), RGB(183, 218, 145), RGB(253, 218, 141)};
         constexpr Glyph icons[]{Glyph::Break, Glyph::Topple, Glyph::Daze};
         DrawTextLine(dc, data.showDamage ? L"Combo Arts Cooldowns" : L"Companions",
             {titleLeft, top + 2, right, top + CooldownHeaderHeight}, DT_LEFT, muted);
+        SelectObject(dc, font);
         int y = top + CooldownHeaderHeight;
         for (const auto& ally : data.cooldowns) {
             if (!ally.character) continue;
@@ -1079,11 +1089,12 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
                 if (seconds < 0) continue;
                 const bool ready = seconds == 0;
                 const auto color = ready ? colors[i] : Blend(track, colors[i], 40);
+                const int iconY = y + (CooldownRowHeight - CooldownIconSize) / 2;
                 if (statusIcons.loaded)
-                    DrawStatusTile(dc, x, y, CooldownIconSize,
+                    DrawStatusTile(dc, x, iconY, CooldownIconSize,
                         ready ? statusIcons.ready[i] : statusIcons.cooling[i]);
                 else
-                    DrawGlyph(dc, x, y, {color, icons[i]}, CooldownIconSize);
+                    DrawGlyph(dc, x, iconY, {color, icons[i]}, CooldownIconSize);
                 x += CooldownIconSize;
                 if (!ready) {
                     swprintf(value, std::size(value), L"%.1fs", (std::max)(0.1F, seconds));
@@ -1105,6 +1116,8 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     SelectObject(dc, oldFont);
     DeleteObject(font);
     DeleteObject(caption);
+    DeleteObject(numbers);
+    DeleteObject(cooldownHeading);
     RestoreDC(dc, clip);
     const auto border = CreateSolidBrush(unlockedPanel ? gold : RGB(143, 124, 102));
     if (shape) {
