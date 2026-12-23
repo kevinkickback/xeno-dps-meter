@@ -20,7 +20,7 @@ int main(int argc, char** argv) {
     demo.actorCount = 3;
     demo.actors[0] = {100, 55267, 1, 6184, 52, 11};
     demo.actors[1] = {200, 17384, 2, 2129, 34, 3};
-    demo.actors[2] = {300, 33690, 3, 4292, 47, 8};
+    demo.actors[2] = {300, 33690, 7, 4292, 47, 8};
 
     BarAnimation motion;
     auto order = UpdateBars(demo, motion, 1000);
@@ -41,13 +41,17 @@ int main(int argc, char** argv) {
     assert(!motion.moving && motion.widths[0] == 0 && motion.widths[2] == 0);
 
     demo.started = 1000;
+    demo.ended = demo.lastHit;
+    demo.active = false;
     demo.actorCount = 3;
     demo.actors[0].damage = 55267;
-    demo.cooldowns[0].character = 2;
-    demo.cooldowns[0].combos[1] = {3.2F, 1, 0, ComboState::Cooling};
-    demo.cooldowns[0].combos[2] = {0, 1, 1, ComboState::Ready};
-    demo.cooldowns[1].character = 3;
-    demo.cooldowns[1].combos[0] = {0, 1, 1, ComboState::Ready};
+    constexpr std::wstring_view enemy = L"Lake Flamii";
+    std::copy(enemy.begin(), enemy.end(), demo.enemyName.begin());
+    demo.cooldowns[0].character = 1;
+    demo.cooldowns[0].combos[0] = {0, 2, 1, ComboState::Ready};
+    demo.cooldowns[0].combos[2] = {3.2F, 1, 0, ComboState::Cooling};
+    demo.cooldowns[1].character = 7;
+    demo.cooldowns[1].combos[1] = {0, 1, 0, ComboState::NeedsSetup};
     const int height = PanelHeight(demo.actorCount, false, false, demo.cooldowns);
     BITMAPINFO info{};
     auto& dib = info.bmiHeader;
@@ -86,7 +90,8 @@ int main(int argc, char** argv) {
         }
     }
     assert(hasAntialiasedEdge);
-    assert(pixel(21, firstCooldown + CooldownRowHeight / 2) == CharacterColor(2));
+    assert(pixel(21, firstCooldown + CooldownRowHeight / 2) == CharacterColor(1));
+    assert(pixel(21, firstCooldown + CooldownRowHeight + CooldownRowHeight / 2) == CharacterColor(7));
     const auto hasText = [&](int left, int top, int right) {
         for (int y = top; y < top + CooldownRowHeight; ++y) {
             for (int x = left; x < right; ++x) {
@@ -95,11 +100,11 @@ int main(int argc, char** argv) {
         }
         return false;
     };
-    assert(hasText(74, firstCooldown, 92));  // First icon packs beside the name.
-    assert(hasText(100, firstCooldown, 124));  // Topple countdown.
-    assert(hasText(141, firstCooldown, 163));  // Daze ready.
-    assert(hasText(77, firstCooldown + CooldownRowHeight, 94)); // Fiora's Break ready.
-    assert(!hasText(108, firstCooldown + CooldownRowHeight, 135)); // Ready icon has no timer.
+    assert(hasText(74, firstCooldown, 92));  // Break icon packs beside Shulk's name.
+    assert(hasText(100, firstCooldown, 124));  // Duplicate Break readiness.
+    assert(hasText(166, firstCooldown, 207));  // Daze cooldown.
+    assert(hasText(77, firstCooldown + CooldownRowHeight, 94)); // Melia's Topple.
+    assert(hasText(108, firstCooldown + CooldownRowHeight, 135)); // Needs setup badge.
     BITMAPFILEHEADER file{};
     file.bfType = 0x4d42;
     file.bfOffBits = sizeof(file) + sizeof(dib);

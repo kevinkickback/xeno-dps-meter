@@ -12,7 +12,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$release = '0.1.0'
+$release = '0.3.0'
 $launcherSettings = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Monado Next/launcher.json'
 if (Test-Path -LiteralPath $launcherSettings -PathType Leaf) {
     $launcherSettings = Get-Content -LiteralPath $launcherSettings -Raw | ConvertFrom-Json
@@ -132,7 +132,7 @@ try {
     catch [Threading.AbandonedMutexException] { $ownsLock = $true }
     if (!$ownsLock) { throw 'Another Party DPS installation is in progress.' }
     if ((Get-Content -LiteralPath (Join-Path $package 'VERSION') -Raw).Trim() -ne '0.1.7') {
-        throw 'Party DPS 0.1.0 supports Monado Next 0.1.7 with the checked 2.0.0 game build.'
+        throw 'Xeno DPS Meter supports Monado Next 0.1.7 with the checked 2.0.0 game build.'
     }
     if ((Hash (Join-Path $package 'config/sites-main.txt')) -ne $siteHash) {
         throw 'The selected Monado Next package uses a different hook configuration.'

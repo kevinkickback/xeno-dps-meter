@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build the source-only Party DPS release archive from an explicit file list."""
+"""Build the source-only Xeno DPS Meter release archive from an explicit file list."""
 
 import argparse
 from pathlib import Path
@@ -13,6 +13,7 @@ FILES = (
     "Uninstall Party DPS.cmd",
     "docs/README.md",
     "docs/images/dps-meter.png",
+    "docs/monado-next.md",
     "docs/xc1de.md",
     "installer/Manage Xeno DPS.ps1",
     "installer/monado-next/Install Monado DPS.ps1",
