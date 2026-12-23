@@ -67,6 +67,7 @@ struct Meter {
     std::array<Actor, MaxActors> actors;
     unsigned actorCount;
     CooldownRows cooldowns;
+    bool showDamage = true;
 };
 
 SRWLOCK lock = SRWLOCK_INIT;
@@ -78,8 +79,11 @@ bool unlocked = false;
 bool compact = false;
 constexpr std::wstring_view DpsPackage = L"Party DPS";
 constexpr std::string_view DpsToggle = "Party DPS\tShow Party DPS";
+constexpr std::string_view CooldownToggle = "Party DPS\tShow AI Art Cooldowns";
+constexpr unsigned DamageFeature = 1;
+constexpr unsigned CooldownFeature = 2;
 std::filesystem::path profileMods;
-std::atomic<bool> recording{false};
+std::atomic<unsigned> features{0};
 std::atomic<uint64_t> observedWorld{0};
 std::atomic<uint64_t> lastDamageWorld{0};
 bool standalone = false;
@@ -116,24 +120,29 @@ bool HasLine(const std::filesystem::path& file, std::string_view wanted) {
     return false;
 }
 
-bool ProfileEnabled() {
-    if (standalone || xc1dePort) return true;
-    if (profileMods.empty()) return false;
+unsigned ProfileFeatures() {
+    if (standalone || xc1dePort) return DamageFeature | CooldownFeature;
+    if (profileMods.empty()) return 0;
     std::error_code error;
     if (!std::filesystem::is_regular_file(profileMods / DpsPackage / L"cheats/BB7B2F62784F5FAA.txt", error))
-        return false;
-    if (HasLine(profileMods / L".disabled.txt", "Party DPS")) return false;
-    return HasLine(profileMods / L".cheats_enabled.tsv", DpsToggle);
+        return 0;
+    if (HasLine(profileMods / L".disabled.txt", "Party DPS")) return 0;
+    const auto selected = profileMods / L".cheats_enabled.tsv";
+    return (HasLine(selected, DpsToggle) ? DamageFeature : 0) |
+        (HasLine(selected, CooldownToggle) ? CooldownFeature : 0);
 }
 
-void SetRecording(bool enabled) {
-    if (enabled == recording.load(std::memory_order_relaxed)) return;
+void SetFeatures(unsigned enabled) {
+    const auto changed = enabled ^ features.load(std::memory_order_relaxed);
+    if (!changed) return;
     AcquireSRWLockExclusive(&lock);
-    meter = {};
-    latestCooldowns = {};
-    observedWorld.store(0, std::memory_order_relaxed);
-    lastDamageWorld.store(0, std::memory_order_relaxed);
-    recording.store(enabled, std::memory_order_relaxed);
+    if (changed & DamageFeature) {
+        meter = {};
+        lastDamageWorld.store(0, std::memory_order_relaxed);
+    }
+    if (changed & CooldownFeature) latestCooldowns = {};
+    if (!enabled) observedWorld.store(0, std::memory_order_relaxed);
+    features.store(enabled, std::memory_order_relaxed);
     ReleaseSRWLockExclusive(&lock);
 }
 
@@ -488,7 +497,9 @@ Meter Snapshot() {
         Finish(meter.lastHit);
     }
     Meter snapshot = meter;
-    for (size_t i = 0; i < snapshot.cooldowns.size(); ++i) {
+    const auto active = features.load(std::memory_order_relaxed);
+    snapshot.showDamage = (active & DamageFeature) != 0;
+    for (size_t i = 0; (active & CooldownFeature) && i < snapshot.cooldowns.size(); ++i) {
         const auto& sample = latestCooldowns[i];
         if (sample.character && sample.character == party[i + 1] && sample.world == world &&
             now - sample.sampledAt <= 500)
@@ -717,8 +728,9 @@ int CooldownHeight(const CooldownRows& rows) {
     return count ? CooldownHeaderHeight + CooldownRowHeight * static_cast<int>(count) + 5 : 0;
 }
 
-int PanelHeight(unsigned actors, bool dense, bool moving, const CooldownRows& rows = {}) {
-    return StatsHeight(actors, dense) + CooldownHeight(rows)
+int PanelHeight(unsigned actors, bool dense, bool moving, const CooldownRows& rows = {}, bool showDamage = true) {
+    const int cooldowns = CooldownHeight(rows);
+    return (showDamage || !cooldowns ? StatsHeight(actors, dense) : HeaderHeight) + cooldowns
         + (moving ? FooterHeight : 0);
 }
 
@@ -827,18 +839,22 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     const auto drawColumn = [&](int columnRight, const wchar_t* text, int top, int bottom, COLORREF color) {
         DrawTextLine(dc, text, {columnRight - 72, top, columnRight, bottom}, DT_RIGHT, color);
     };
-    DrawTextLine(dc, L"Party DPS", {titleLeft, 0, 140, HeaderHeight}, DT_LEFT, accent);
+    DrawTextLine(dc, data.showDamage ? L"Party DPS" : L"AI Art Cooldowns",
+        {titleLeft, 0, 220, HeaderHeight}, DT_LEFT, accent);
     const auto stop = data.active ? data.lastHit : data.ended;
     const double elapsed = data.started && stop >= data.started
         ? (std::max)(1.0, (stop - data.started) / 1000.0) : 1.0;
     wchar_t value[32];
-    if (data.started) {
+    if (data.showDamage && data.started) {
         swprintf(value, std::size(value), data.active ? L"Combat  %.1fs" : L"Last fight  %.1fs", elapsed);
         SelectObject(dc, caption);
         DrawTextLine(dc, value, {140, 0, right, HeaderHeight}, DT_RIGHT, data.active ? accent : quiet);
     }
     SelectObject(dc, caption);
-    if (!data.actorCount) {
+    if (!data.showDamage) {
+        if (!CooldownHeight(data.cooldowns))
+            DrawTextLine(dc, L"Waiting for companion Arts", {titleLeft, HeaderHeight, right, 62}, DT_LEFT, muted);
+    } else if (!data.actorCount) {
         const auto waiting = data.active ? L"Waiting for first hit" : L"Waiting for combat";
         DrawTextLine(dc, waiting, {titleLeft, HeaderHeight, right, 62}, DT_LEFT, muted);
     } else {
@@ -879,13 +895,14 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
         }
     }
     if (CooldownHeight(data.cooldowns)) {
-        const int top = StatsHeight(data.actorCount, dense);
+        const int top = data.showDamage ? StatsHeight(data.actorCount, dense) : HeaderHeight;
         Fill(dc, {titleLeft, top, right, top + 1}, track);
         SelectObject(dc, caption);
         constexpr const wchar_t* labels[]{L"Break", L"Topple", L"Daze"};
         constexpr COLORREF colors[]{RGB(241, 165, 190), RGB(183, 218, 145), RGB(253, 218, 141)};
         const int columns[]{right - 184, right - 92, right};
-        DrawTextLine(dc, L"AI Arts", {titleLeft, top + 2, right, top + CooldownHeaderHeight}, DT_LEFT, muted);
+        DrawTextLine(dc, data.showDamage ? L"AI Arts" : L"Companions",
+            {titleLeft, top + 2, right, top + CooldownHeaderHeight}, DT_LEFT, muted);
         int y = top + CooldownHeaderHeight;
         for (const auto& ally : data.cooldowns) {
             if (!ally.character) continue;
@@ -1006,15 +1023,17 @@ DWORD WINAPI HudThread(void*) {
         const auto now = GetTickCount64();
         if (now - lastProfileCheck >= 250) {
             lastProfileCheck = now;
-            const bool active = ProfileEnabled();
-            if (active != recording.load(std::memory_order_relaxed)) {
-                SetRecording(active);
-                Status("profile", active ? "enabled" : "disabled");
-                if (active) enabled = true;
-                keyboardMove = unlocked = false;
+            const auto active = ProfileFeatures();
+            const auto previous = features.load(std::memory_order_relaxed);
+            if (active != previous) {
+                SetFeatures(active);
+                Status("profile", active == (DamageFeature | CooldownFeature) ? "dps-and-cooldowns" :
+                    active == DamageFeature ? "dps" : active == CooldownFeature ? "cooldowns" : "disabled");
+                if (active && !previous) enabled = true;
+                if (!active || !previous) keyboardMove = unlocked = false;
             }
         }
-        const bool profileActive = recording.load(std::memory_order_relaxed);
+        const bool profileActive = features.load(std::memory_order_relaxed) != 0;
         const bool wantHotkeys = foreground && profileActive;
         if (wantHotkeys != hotkeysActive) {
             hotkeysActive = wantHotkeys;
@@ -1108,7 +1127,8 @@ DWORD WINAPI HudThread(void*) {
         nudge.y += controllerInput.nudge.y;
         const auto paintInterval = barAnimation.moving ? 32ULL : 100ULL;
         if (now - lastPaint >= paintInterval) displayedMeter = Snapshot();
-        const int height = PanelHeight(displayedMeter.actorCount, compact, unlocked, displayedMeter.cooldowns);
+        const int height = PanelHeight(displayedMeter.actorCount, compact, unlocked,
+            displayedMeter.cooldowns, displayedMeter.showDamage);
         if (show && (nudge.x || nudge.y)) {
             RECT client{};
             GetClientRect(gameWindow, &client);
@@ -1140,7 +1160,7 @@ DWORD WINAPI HudThread(void*) {
 }
 
 void MonadoDpsCompanionCooldowns(Ctx* context) {
-    if (!recording.load(std::memory_order_relaxed)) return;
+    if (!(features.load(std::memory_order_relaxed) & CooldownFeature)) return;
     // The playable update at 4D9640 holds its owner in x20. Sample after
     // 4D9120 returns even when it skips the native recast step in the field.
     const auto owner = context->x[20];
@@ -1174,7 +1194,7 @@ void MonadoDpsCompanionCooldowns(Ctx* context) {
     if (std::none_of(sample.equippedArts.begin(), sample.equippedArts.end(), [](auto id) { return id != 0; })) return;
     AcquireSRWLockExclusive(&lock);
     auto& latest = latestCooldowns[slot];
-    const bool publish = now >= latest.sampledAt;
+    const bool publish = (features.load(std::memory_order_relaxed) & CooldownFeature) && now >= latest.sampledAt;
     const bool changedPalette = publish &&
         (latest.world != world || latest.character != row || latest.equippedArts != sample.equippedArts);
     if (publish) latest = sample;
@@ -1230,8 +1250,10 @@ void MonadoDpsStart() {
         if (!std::filesystem::is_regular_file(profileMods / DpsPackage / L"cheats/BB7B2F62784F5FAA.txt", error))
             return;
     }
-    SetRecording(ProfileEnabled());
-    Status("profile", recording.load(std::memory_order_relaxed) ? "startup-enabled" : "startup-disabled");
+    const auto active = ProfileFeatures();
+    SetFeatures(active);
+    Status("profile", active == (DamageFeature | CooldownFeature) ? "startup-dps-and-cooldowns" :
+        active == DamageFeature ? "startup-dps" : active == CooldownFeature ? "startup-cooldowns" : "startup-disabled");
     char value[8]{};
     trace = GetEnvironmentVariableA("MONADO_DPS_TRACE", value, sizeof(value)) != 0 && value[0] == '1';
     const auto length = GetFullPathNameW(MeterSettings, MAX_PATH, settingsFile, nullptr);
@@ -1241,12 +1263,12 @@ void MonadoDpsStart() {
 }
 
 void MonadoDpsObserveWorld(uint64_t world) {
-    if (recording.load(std::memory_order_relaxed) && world >= 0x2000000000ULL && world < 0x8000000000ULL)
+    if (features.load(std::memory_order_relaxed) && world >= 0x2000000000ULL && world < 0x8000000000ULL)
         observedWorld.store(world, std::memory_order_relaxed);
 }
 
 void MonadoDpsEncounter(Ctx* context, bool entering) {
-    if (!recording.load(std::memory_order_relaxed)) return;
+    if (!(features.load(std::memory_order_relaxed) & DamageFeature)) return;
     const Participant participant{
         Guest<uint32_t>(context->x[1] + 8),
         Guest<uint32_t>(context->x[2] + 8),
@@ -1254,7 +1276,7 @@ void MonadoDpsEncounter(Ctx* context, bool entering) {
     if (!participant.recipient || !participant.entity) return;
 
     AcquireSRWLockExclusive(&lock);
-    if (!recording.load(std::memory_order_relaxed)) {
+    if (!(features.load(std::memory_order_relaxed) & DamageFeature)) {
         ReleaseSRWLockExclusive(&lock);
         return;
     }
@@ -1276,7 +1298,7 @@ void MonadoDpsEncounter(Ctx* context, bool entering) {
 }
 
 void MonadoDpsBattleResult() {
-    if (!recording.load(std::memory_order_relaxed)) return;
+    if (!(features.load(std::memory_order_relaxed) & DamageFeature)) return;
     AcquireSRWLockExclusive(&lock);
     meter.participantCount = 0;
     Finish(meter.lastHit);
@@ -1284,7 +1306,7 @@ void MonadoDpsBattleResult() {
 }
 
 void MonadoDpsDamage(Ctx* context, bool direct) {
-    if (!recording.load(std::memory_order_relaxed)) return;
+    if (!(features.load(std::memory_order_relaxed) & DamageFeature)) return;
     const uint64_t frame = context->x[29];
     if (frame - context->x[31] != (direct ? 0x130 : 0x3bb0)) return;
     const auto payload = context->x[31] + (direct ? 0x10 : 0x50);
@@ -1304,7 +1326,7 @@ void MonadoDpsDamage(Ctx* context, bool direct) {
     const bool critical = (flags & CriticalHitFlag) != 0;
 
     AcquireSRWLockExclusive(&lock);
-    if (!recording.load(std::memory_order_relaxed)) {
+    if (!(features.load(std::memory_order_relaxed) & DamageFeature)) {
         ReleaseSRWLockExclusive(&lock);
         return;
     }

@@ -24,9 +24,9 @@ Each release includes a SHA-256 checksum and GitHub build provenance. With GitHu
 | Unlock and move | **F9**, then the arrow keys | Hold **L3 + R3**, then use the **D-pad** |
 | Lock and keep position | **F9** | **B / Cancel** |
 
-The meter hides during game menus and detected cutscenes. Temporary hiding keeps tracking active. On Monado Next, **Show Party DPS** also controls whether the meter tracks damage. Crit % counts positive damage events flagged as critical by the game. Multi-hit Arts can contribute several events. After a battle, the meter keeps the last totals. The fallback can split a fight after a long gap between hits.
+The meter hides during game menus and detected cutscenes. Temporary hiding keeps tracking active. Crit % counts positive damage events flagged as critical by the game. Multi-hit Arts can contribute several events. After a battle, the meter keeps the last totals. The fallback can split a fight after a long gap between hits.
 
-**AI Arts** shows the soonest available equipped Break, Topple, and Daze Art for each AI companion. **Ready** means the game’s cooldown reached zero. The AI still chooses when to use the Art, and the target must meet its conditions. The display covers ordinary timed Arts using the game's primary reaction field.
+**AI Arts** shows the soonest available equipped Break, Topple, and Daze Art for each AI companion. **Ready** means the game’s cooldown reached zero. The AI still chooses when to use the Art, and the target must meet its conditions. On Monado Next, **F1 → Cheats** has separate **Show Party DPS** and **Show AI Art Cooldowns** toggles. The display covers ordinary timed Arts using the game's primary reaction field.
 
 ## XC1DE NS2 Recomp
 

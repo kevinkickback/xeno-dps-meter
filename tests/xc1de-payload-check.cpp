@@ -4,12 +4,15 @@
 
 int main() {
     constexpr uint64_t base = 0x7210000000ULL;
-    assert(VirtualAlloc(reinterpret_cast<void*>(base), 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    if (!VirtualAlloc(reinterpret_cast<void*>(base), 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) {
+        std::fprintf(stderr, "Unable to reserve synthetic guest memory (%lu)\n", GetLastError());
+        return 1;
+    }
     const auto put = []<class T>(uint64_t address, T value) { *reinterpret_cast<T*>(address) = value; };
     Ctx context{};
     const auto frame = base + 0x4000;
     context.x[29] = frame;
-    SetRecording(ProfileEnabled());
+    SetFeatures(ProfileFeatures());
 
     const auto emit = [&](bool direct, int32_t postedDamage, uint32_t postedFlags) {
         const auto stack = frame - (direct ? 0x130 : 0x3bb0);

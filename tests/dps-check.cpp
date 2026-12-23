@@ -6,7 +6,7 @@ template<typename T> void Put(uint64_t address, T value) {
 }
 
 int main() {
-    assert(!ProfileEnabled());
+    assert(!ProfileFeatures());
     profileMods = std::filesystem::temp_directory_path() /
         ("monado-dps-profile-check-" + std::to_string(GetCurrentProcessId()));
     assert(std::filesystem::create_directory(profileMods));
@@ -16,25 +16,29 @@ int main() {
     const auto disabledMods = profileMods / L".disabled.txt";
     const auto cheatFile = cheatDir / L"BB7B2F62784F5FAA.txt";
     std::ofstream(selector) << "Other Mod\tShow Party DPS\n";
-    assert(!ProfileEnabled());
+    assert(!ProfileFeatures());
     std::ofstream(cheatFile) << "[Show Party DPS]\n40000000 00000000 00000000\n";
-    assert(!ProfileEnabled());
+    assert(!ProfileFeatures());
     std::ofstream(selector, std::ios::binary) << "\xef\xbb\xbf" "Party DPS\tShow Party DPS\r\n";
-    assert(ProfileEnabled());
+    assert(ProfileFeatures() == DamageFeature);
+    std::ofstream(selector) << "Party DPS\tShow AI Art Cooldowns\n";
+    assert(ProfileFeatures() == CooldownFeature);
+    std::ofstream(selector, std::ios::app) << "Party DPS\tShow Party DPS\n";
+    assert(ProfileFeatures() == (DamageFeature | CooldownFeature));
     std::ofstream(disabledMods) << "Party DPS\n";
-    assert(!ProfileEnabled());
+    assert(!ProfileFeatures());
     std::filesystem::remove(disabledMods);
-    assert(ProfileEnabled());
+    assert(ProfileFeatures());
     std::filesystem::remove(selector);
-    assert(!ProfileEnabled());
+    assert(!ProfileFeatures());
     std::filesystem::remove(cheatFile);
     std::filesystem::remove(cheatDir);
     std::filesystem::remove(cheatDir.parent_path());
     std::filesystem::remove(profileMods);
     profileMods.clear();
     standalone = true;
-    assert(ProfileEnabled());
-    SetRecording(true);
+    assert(ProfileFeatures());
+    SetFeatures(DamageFeature | CooldownFeature);
     const RECT view{0, 0, 2560, 1440};
     const POINT place = PanelOffset({DefaultX, DefaultY}, view, PanelHeight(3, false, false));
     assert(place.x == 1786 && place.y == 40);
@@ -248,7 +252,7 @@ int main() {
     Put<uint64_t>(owner, 0x7100baf8e0ULL);
     Put(owner + 8, base + 0x9500);
     Put(base + 0x9508, base + 0x9600);
-    Put(base + 0x9638, base);
+    Put(base + 0x9638, base + 0x100);
     Put<uint64_t>(battle, 0x7100baf240ULL);
     Put<uint32_t>(battle + 8, 2);
     Put<int32_t>(battle + 0x0c, 1);
@@ -273,6 +277,13 @@ int main() {
     assert(cooldowns[0].character == 2 && cooldowns[1].character == 0);
     assert((cooldowns[0].seconds == std::array<float, 3>{-1, 4.5F, 0}));
     assert(PanelHeight(3, false, true, cooldowns) == PanelHeight(3, false, true) + 45);
+    SetFeatures(CooldownFeature);
+    assert(!Snapshot().showDamage && Snapshot().cooldowns[0].character == 2);
+    assert(PanelHeight(0, false, false, cooldowns, false) == HeaderHeight + 45);
+    SetFeatures(DamageFeature);
+    assert(Snapshot().showDamage && !Snapshot().cooldowns[0].character);
+    SetFeatures(DamageFeature | CooldownFeature);
+    MonadoDpsCompanionCooldowns(&cooldownContext);
     Put(formationAddress, std::array<uint16_t, 3>{2, 1, 4});
     MonadoDpsCompanionCooldowns(&cooldownContext);
     assert(!Snapshot().cooldowns[0].character);

@@ -65,7 +65,11 @@ $original = Join-Path $state 'xcde.original.exe'
 $originalMarker = Join-Path $state 'sites-exe.original.sha256'
 $projectRoot = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $cheat = Join-Path $PSScriptRoot 'BB7B2F62784F5FAA.txt'
-$supersededCheatHash = '444B09A792D1B0F8E7DDF15C6239B68A8D1189B5CCB8834BE0E8C7141C7BE3B4'
+$supersededCheatHashes = @(
+    '444B09A792D1B0F8E7DDF15C6239B68A8D1189B5CCB8834BE0E8C7141C7BE3B4',
+    '561AFAA73D2C1AE8BAB586F5D3A711BDF496BAB65BD9824E5611F0A28BAE5EDC',
+    '055A3167A146DA33957C44346D1BF2F0E458971BAB7D13ECA22E5451DD814811'
+)
 $baseline = $env:MONADO_NEXT_BASELINE_DIR
 if (!$baseline) { $baseline = Join-Path $package '.local/xcde-baseline' }
 $python = Join-Path $baseline 'tools/python/python.exe'
@@ -170,7 +174,7 @@ try {
             $installedCheat = Join-Path $mod 'cheats/BB7B2F62784F5FAA.txt'
             if (Test-Path -LiteralPath $installedCheat -PathType Leaf) {
                 $files = @(Get-ChildItem -LiteralPath $mod -File -Force -Recurse)
-                if ($files.Count -eq 1 -and (Hash $installedCheat) -in @((Hash $cheat), $supersededCheatHash)) {
+                if ($files.Count -eq 1 -and (Hash $installedCheat) -in (@((Hash $cheat)) + $supersededCheatHashes)) {
                     & $python -X utf8 (Join-Path $package 'tools/local_data.py') $install remove-mod $installedProfile 'Party DPS'
                     if ($LASTEXITCODE) { throw 'The original EXE is restored, but the registered mod could not be retired.' }
                 }
@@ -219,7 +223,7 @@ try {
             throw "The profile already contains a different Party DPS package: $mod"
         }
         $installedCheatHash = Hash $installedCheat
-        $upgradeCheat = $installedCheatHash -eq $supersededCheatHash
+        $upgradeCheat = $installedCheatHash -in $supersededCheatHashes
         if (!$upgradeCheat -and $installedCheatHash -ne (Hash $cheat)) {
             throw "The profile already contains a different Party DPS package: $mod"
         }
