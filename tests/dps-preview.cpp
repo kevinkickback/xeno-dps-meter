@@ -76,6 +76,15 @@ int main(int argc, char** argv) {
     assert(pixel(230, bar + RowPitch(false) * 2 - 3) == RGB(48, 40, 34));
     const int firstCooldown = StatsHeight(demo.actorCount, false) + CooldownHeaderHeight;
     assert(pixel(21, RowTop + 12) == CharacterColor(1));
+    assert(pixel(17, RowTop + 7) == PanelBackground);
+    bool hasAntialiasedEdge = false;
+    for (int y = OverlayPixels(RowTop + 7); y < OverlayPixels(RowTop + 16); ++y) {
+        for (int x = OverlayPixels(17); x < OverlayPixels(26); ++x) {
+            const auto color = GetPixel(dc, x, y);
+            hasAntialiasedEdge |= color != PanelBackground && color != CharacterColor(1);
+        }
+    }
+    assert(hasAntialiasedEdge);
     assert(pixel(21, firstCooldown + CooldownRowHeight / 2) == CharacterColor(2));
     const auto hasText = [&](int left, int top, int right) {
         for (int y = top; y < top + CooldownRowHeight; ++y) {

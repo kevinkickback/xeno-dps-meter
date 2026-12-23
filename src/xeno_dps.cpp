@@ -579,16 +579,6 @@ void Fill(HDC dc, RECT area, COLORREF color) {
     FillRect(dc, &area, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
 }
 
-void DrawCharacterMarker(HDC dc, int top, int bottom, COLORREF color) {
-    const int y = (top + bottom - 8) / 2;
-    const auto oldBrush = SelectObject(dc, GetStockObject(DC_BRUSH));
-    const auto oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
-    SetDCBrushColor(dc, color);
-    Ellipse(dc, 17, y, 25, y + 8);
-    SelectObject(dc, oldPen);
-    SelectObject(dc, oldBrush);
-}
-
 COLORREF Blend(COLORREF base, COLORREF tint, int percent) {
     const auto mix = [percent](int from, int to) { return from + (to - from) * percent / 100; };
     return RGB(mix(GetRValue(base), GetRValue(tint)), mix(GetGValue(base), GetGValue(tint)),
@@ -596,6 +586,46 @@ COLORREF Blend(COLORREF base, COLORREF tint, int percent) {
 }
 
 constexpr auto PanelBackground = RGB(48, 40, 34);
+
+uint32_t DibPixel(COLORREF color) {
+    return (static_cast<uint32_t>(GetRValue(color)) << 16) |
+        (static_cast<uint32_t>(GetGValue(color)) << 8) | GetBValue(color);
+}
+
+void DrawSquareBitmap(HDC dc, int x, int y, int size, int width, int height, const uint32_t* pixels) {
+    BITMAPINFO bitmap{};
+    bitmap.bmiHeader.biSize = sizeof(bitmap.bmiHeader);
+    bitmap.bmiHeader.biWidth = width;
+    bitmap.bmiHeader.biHeight = -height;
+    bitmap.bmiHeader.biPlanes = 1;
+    bitmap.bmiHeader.biBitCount = 32;
+    bitmap.bmiHeader.biCompression = BI_RGB;
+    StretchDIBits(dc, x, y, size, size, 0, 0, width, height, pixels,
+        &bitmap, DIB_RGB_COLORS, SRCCOPY);
+}
+
+void DrawCharacterDot(HDC dc, int top, int bottom, COLORREF color) {
+    constexpr int x = 17;
+    constexpr int size = 9;
+    constexpr int maxPixels = 16;
+    const int y = (top + bottom - size) / 2;
+    POINT bounds[]{{x, y}, {x + size, y + size}};
+    if (!LPtoDP(dc, bounds, 2)) return;
+    const int width = bounds[1].x - bounds[0].x;
+    const int height = bounds[1].y - bounds[0].y;
+    if (width < 1 || height < 1 || width > maxPixels || height > maxPixels) return;
+    std::array<uint32_t, maxPixels * maxPixels> pixels;
+    const double radius = (std::min)(width, height) / 2.0 - 0.5;
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            const double distance = std::hypot(col + 0.5 - width / 2.0, row + 0.5 - height / 2.0);
+            const int coverage = static_cast<int>(100 * std::clamp(radius + 0.5 - distance, 0.0, 1.0));
+            pixels[row * width + col] = DibPixel(Blend(PanelBackground, color, coverage));
+        }
+    }
+    DrawSquareBitmap(dc, x, y, size, width, height, pixels.data());
+}
+
 constexpr int StatusSize = 32;
 using StatusTile = std::array<uint32_t, StatusSize * StatusSize>;
 
@@ -636,12 +666,8 @@ void DecodeStatusBlock(const uint8_t* block, int x, int y, StatusTile& ready, St
             const auto pixel = (y + row) * StatusSize + x + col;
             const int opacity = alpha[alphaBits & 7] * 100 / 255;
             const auto tint = palette[colorBits & 3];
-            const auto dibPixel = [](COLORREF value) {
-                return (static_cast<uint32_t>(GetRValue(value)) << 16) |
-                    (static_cast<uint32_t>(GetGValue(value)) << 8) | GetBValue(value);
-            };
-            ready[pixel] = dibPixel(Blend(PanelBackground, tint, opacity));
-            cooling[pixel] = dibPixel(Blend(PanelBackground, tint, opacity * 42 / 100));
+            ready[pixel] = DibPixel(Blend(PanelBackground, tint, opacity));
+            cooling[pixel] = DibPixel(Blend(PanelBackground, tint, opacity * 42 / 100));
             alphaBits >>= 3;
             colorBits >>= 2;
         }
@@ -689,18 +715,6 @@ ComboIcons LoadInstalledComboIcons() {
     if (length && length < MAX_PATH)
         GetPrivateProfileStringW(L"fs", L"romfs", L"romfs", romfs, MAX_PATH, ini);
     return LoadComboIcons(romfs[0] ? romfs : L"romfs");
-}
-
-void DrawStatusTile(HDC dc, int x, int y, int size, const StatusTile& tile) {
-    BITMAPINFO bitmap{};
-    bitmap.bmiHeader.biSize = sizeof(bitmap.bmiHeader);
-    bitmap.bmiHeader.biWidth = StatusSize;
-    bitmap.bmiHeader.biHeight = -StatusSize;
-    bitmap.bmiHeader.biPlanes = 1;
-    bitmap.bmiHeader.biBitCount = 32;
-    bitmap.bmiHeader.biCompression = BI_RGB;
-    StretchDIBits(dc, x, y, size, size, 0, 0, StatusSize, StatusSize, tile.data(),
-        &bitmap, DIB_RGB_COLORS, SRCCOPY);
 }
 
 void DrawFallbackComboGlyph(HDC dc, int x, int y, ComboGlyph glyph, COLORREF color, int size) {
@@ -899,7 +913,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     } else {
         drawColumn(dpsRight, L"DPS", HeaderHeight, RowTop - 2, muted);
         drawColumn(critRight, L"Crit %", HeaderHeight, RowTop - 2, muted);
-        drawColumn(highestRight, L"Highest hit", HeaderHeight, RowTop - 2, muted);
+        drawColumn(highestRight, L"Highest", HeaderHeight, RowTop - 2, muted);
         drawColumn(right, L"Total", HeaderHeight, RowTop - 2, muted);
         for (unsigned rank = 0; rank < data.actorCount; ++rank) {
             const unsigned slot = order[rank];
@@ -916,7 +930,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
                 Fill(dc, {trackStart, bottom - 3, fillEnd, bottom}, Blend(track, color, 82));
                 Fill(dc, {trackStart, bottom - 3, fillEnd, bottom - 2}, Blend(color, light, 30));
             }
-            DrawCharacterMarker(dc, top, bottom - 4, color);
+            DrawCharacterDot(dc, top, bottom - 4, color);
             const auto name = CharacterName(actor.character);
             swprintf(value, std::size(value), L"Member %u", slot + 1);
             SelectObject(dc, font);
@@ -951,7 +965,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
             SIZE nameSize{};
             GetTextExtentPoint32W(dc, name, static_cast<int>(std::wcslen(name)), &nameSize);
             const int iconStart = nameLeft + nameSize.cx + 3;
-            DrawCharacterMarker(dc, y, y + CooldownRowHeight, CharacterColor(ally.character));
+            DrawCharacterDot(dc, y, y + CooldownRowHeight, CharacterColor(ally.character));
             DrawTextLine(dc, name, {nameLeft, y, iconStart, y + CooldownRowHeight}, DT_LEFT, light);
             if (std::none_of(ally.seconds.begin(), ally.seconds.end(), [](float seconds) { return seconds >= 0; })) {
                 DrawTextLine(dc, L"No tracked combo Arts", {iconStart, y, right, y + CooldownRowHeight},
@@ -965,8 +979,8 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
                 const auto color = ready ? colors[i] : Blend(track, colors[i], 40);
                 const int iconY = y + (CooldownRowHeight - CooldownIconSize) / 2;
                 if (statusIcons.loaded)
-                    DrawStatusTile(dc, x, iconY, CooldownIconSize,
-                        ready ? statusIcons.ready[i] : statusIcons.cooling[i]);
+                    DrawSquareBitmap(dc, x, iconY, CooldownIconSize, StatusSize, StatusSize,
+                        (ready ? statusIcons.ready[i] : statusIcons.cooling[i]).data());
                 else
                     DrawFallbackComboGlyph(dc, x, iconY, icons[i], color, CooldownIconSize);
                 x += CooldownIconSize;
