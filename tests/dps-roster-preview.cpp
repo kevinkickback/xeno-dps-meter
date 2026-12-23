@@ -29,15 +29,13 @@ int main() {
     SetBkMode(dc, TRANSPARENT);
 
     std::set<COLORREF> colors;
-    std::set<Glyph> glyphs;
     const auto drawRoster = [&](int left, int top, const wchar_t* title, std::initializer_list<uint16_t> characters) {
         DrawTextLine(dc, title, {left + 12, top, left + PanelWidth, top + heading}, DT_LEFT, RGB(238, 222, 198));
         Meter demo{};
         demo.started = 1000;
         demo.ended = 21000;
         for (uint16_t character : characters) {
-            const auto style = StyleFor(character);
-            assert(colors.insert(style.color).second && glyphs.insert(style.glyph).second);
+            assert(colors.insert(CharacterColor(character)).second);
             const auto row = demo.actorCount++;
             demo.actors[row] = {row + 1, 12000 - row * 750, character, 1600 - row * 90, 50, 13 - row};
         }
@@ -60,10 +58,9 @@ int main() {
     drawRoster(PanelWidth + gap, 0, L"Guests and Future Connected", {11, 9, 10, 14, 15, 0});
     drawRoster(0, secondRow, L"Ponspectors", {16, 17, 18, 19, 20, 21});
     drawRoster(PanelWidth + gap, secondRow, L"Ponspectors (continued)", {22, 23, 24, 25, 26, 27});
-    assert(colors.size() == 25 && glyphs.size() == 25);
+    assert(colors.size() == 25);
     for (auto [alternate, original] : {std::pair{8, 3}, std::pair{12, 4}, std::pair{13, 4}}) {
-        assert(StyleFor(alternate).color == StyleFor(original).color);
-        assert(StyleFor(alternate).glyph == StyleFor(original).glyph);
+        assert(CharacterColor(alternate) == CharacterColor(original));
     }
 
     GdiFlush();

@@ -542,50 +542,51 @@ void DrawTextLine(HDC dc, const wchar_t* value, RECT rect, UINT flags, COLORREF 
     DrawTextW(dc, value, -1, &rect, flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
 }
 
-enum class Glyph {
-    Blade, Shield, Daggers, Katana, Sight, Paw, Spark, Rifle, Claws, Key, Cross, Tower,
-    Leaf, Note, Drop, Flower, Flame, Mountain, Eye, Feather, Moon, Hammer, Sun, Compass, Unknown,
-    Break, Topple, Daze,
-};
+enum class ComboGlyph { Break, Topple, Daze };
 
-struct ActorStyle {
-    COLORREF color;
-    Glyph glyph;
-};
-
-ActorStyle StyleFor(uint16_t character) {
+COLORREF CharacterColor(uint16_t character) {
     switch (character) {
-    case 1: return {RGB(97, 207, 247), Glyph::Blade};
-    case 2: return {RGB(241, 169, 93), Glyph::Shield};
-    case 3: case 8: return {RGB(229, 131, 176), Glyph::Daggers};
-    case 4: case 12: case 13: return {RGB(240, 128, 110), Glyph::Katana};
-    case 5: return {RGB(121, 213, 166), Glyph::Sight};
-    case 6: return {RGB(224, 199, 104), Glyph::Paw};
-    case 7: return {RGB(178, 151, 248), Glyph::Spark};
-    case 9: return {RGB(187, 146, 107), Glyph::Rifle};
-    case 10: return {RGB(226, 91, 112), Glyph::Claws};
-    case 11: return {RGB(229, 224, 196), Glyph::Key};
-    case 14: return {RGB(164, 214, 95), Glyph::Cross};
-    case 15: return {RGB(100, 158, 235), Glyph::Tower};
-    case 16: return {RGB(92, 173, 123), Glyph::Leaf};
-    case 17: return {RGB(199, 145, 223), Glyph::Note};
-    case 18: return {RGB(105, 197, 200), Glyph::Drop};
-    case 19: return {RGB(251, 170, 207), Glyph::Flower};
-    case 20: return {RGB(237, 110, 64), Glyph::Flame};
-    case 21: return {RGB(171, 175, 136), Glyph::Mountain};
-    case 22: return {RGB(67, 201, 159), Glyph::Eye};
-    case 23: return {RGB(141, 182, 250), Glyph::Feather};
-    case 24: return {RGB(153, 132, 209), Glyph::Moon};
-    case 25: return {RGB(207, 157, 147), Glyph::Hammer};
-    case 26: return {RGB(255, 222, 134), Glyph::Sun};
-    case 27: return {RGB(218, 113, 214), Glyph::Compass};
-    default: return {RGB(146, 181, 205), Glyph::Unknown};
+    case 1: return RGB(97, 207, 247);
+    case 2: return RGB(241, 169, 93);
+    case 3: case 8: return RGB(229, 131, 176);
+    case 4: case 12: case 13: return RGB(240, 128, 110);
+    case 5: return RGB(121, 213, 166);
+    case 6: return RGB(224, 199, 104);
+    case 7: return RGB(178, 151, 248);
+    case 9: return RGB(187, 146, 107);
+    case 10: return RGB(226, 91, 112);
+    case 11: return RGB(229, 224, 196);
+    case 14: return RGB(164, 214, 95);
+    case 15: return RGB(100, 158, 235);
+    case 16: return RGB(92, 173, 123);
+    case 17: return RGB(199, 145, 223);
+    case 18: return RGB(105, 197, 200);
+    case 19: return RGB(251, 170, 207);
+    case 20: return RGB(237, 110, 64);
+    case 21: return RGB(171, 175, 136);
+    case 22: return RGB(67, 201, 159);
+    case 23: return RGB(141, 182, 250);
+    case 24: return RGB(153, 132, 209);
+    case 25: return RGB(207, 157, 147);
+    case 26: return RGB(255, 222, 134);
+    case 27: return RGB(218, 113, 214);
+    default: return RGB(146, 181, 205);
     }
 }
 
 void Fill(HDC dc, RECT area, COLORREF color) {
     SetDCBrushColor(dc, color);
     FillRect(dc, &area, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+}
+
+void DrawCharacterMarker(HDC dc, int top, int bottom, COLORREF color) {
+    const int y = (top + bottom - 8) / 2;
+    const auto oldBrush = SelectObject(dc, GetStockObject(DC_BRUSH));
+    const auto oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+    SetDCBrushColor(dc, color);
+    Ellipse(dc, 17, y, 25, y + 8);
+    SelectObject(dc, oldPen);
+    SelectObject(dc, oldBrush);
 }
 
 COLORREF Blend(COLORREF base, COLORREF tint, int percent) {
@@ -702,9 +703,9 @@ void DrawStatusTile(HDC dc, int x, int y, int size, const StatusTile& tile) {
         &bitmap, DIB_RGB_COLORS, SRCCOPY);
 }
 
-void DrawGlyph(HDC dc, int x, int y, ActorStyle style, int size = 22) {
+void DrawFallbackComboGlyph(HDC dc, int x, int y, ComboGlyph glyph, COLORREF color, int size) {
     const auto unit = [size](int value) { return (value * size + 11) / 22; };
-    const auto pen = CreatePen(PS_SOLID, unit(2), style.color);
+    const auto pen = CreatePen(PS_SOLID, unit(2), color);
     const auto oldPen = SelectObject(dc, pen);
     const auto oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
     const auto stroke = [dc, x, y, unit](int x0, int y0, int x1, int y1) {
@@ -717,145 +718,19 @@ void DrawGlyph(HDC dc, int x, int y, ActorStyle style, int size = 22) {
         for (auto point = start + 1; point != points.end(); ++point)
             LineTo(dc, x + unit(point->x), y + unit(point->y));
     };
-    const auto oval = [dc, x, y, unit](int left, int top, int right, int bottom) {
-        Ellipse(dc, x + unit(left), y + unit(top), x + unit(right), y + unit(bottom));
-    };
-    switch (style.glyph) {
-    case Glyph::Blade:
-        path({{8, 12}, {16, 4}, {19, 3}, {18, 7}, {10, 14}});
-        stroke(6, 10, 12, 16);
-        stroke(9, 13, 4, 18);
-        stroke(3, 17, 5, 19);
-        break;
-    case Glyph::Shield:
-        path({{11, 4}, {17, 7}, {17, 12}, {15, 15}, {11, 18},
-            {7, 15}, {5, 12}, {5, 7}, {11, 4}});
-        break;
-    case Glyph::Daggers:
-        path({{5, 9}, {5, 6}, {10, 2}, {10, 6}, {7, 10}});
-        stroke(3, 8, 9, 11);
-        stroke(6, 10, 3, 15);
-        path({{14, 14}, {14, 11}, {19, 7}, {19, 11}, {16, 15}});
-        stroke(12, 13, 18, 16);
-        stroke(15, 15, 12, 20);
-        break;
-    case Glyph::Katana:
-        path({{4, 18}, {10, 14}, {15, 9}, {17, 4}, {13, 6}, {9, 10}, {8, 13}});
-        stroke(6, 11, 10, 16);
-        break;
-    case Glyph::Sight:
-        Ellipse(dc, x + 6, y + 6, x + 17, y + 17);
-        stroke(4, 11, 9, 11);
-        stroke(14, 11, 19, 11);
-        stroke(11, 4, 11, 9);
-        stroke(11, 14, 11, 19);
-        break;
-    case Glyph::Spark: {
-        const POINT spark[]{{x + 11, y + 4}, {x + 13, y + 9}, {x + 18, y + 11},
-            {x + 13, y + 13}, {x + 11, y + 18}, {x + 9, y + 13}, {x + 4, y + 11}, {x + 9, y + 9}};
-        Polygon(dc, spark, static_cast<int>(std::size(spark)));
-        break;
-    }
-    case Glyph::Paw:
-        Ellipse(dc, x + 8, y + 11, x + 16, y + 18);
-        stroke(6, 8, 6, 10);
-        stroke(11, 5, 11, 8);
-        stroke(16, 7, 16, 10);
-        break;
-    case Glyph::Rifle:
-        path({{3, 14}, {5, 9}, {13, 9}, {13, 7}, {20, 7}, {20, 10}, {14, 10}, {11, 13}, {7, 12}, {5, 16}, {3, 14}});
-        stroke(10, 12, 10, 16);
-        break;
-    case Glyph::Claws:
-        path({{6, 5}, {4, 11}, {6, 16}});
-        path({{11, 4}, {9, 11}, {11, 18}});
-        path({{16, 5}, {14, 11}, {16, 16}});
-        break;
-    case Glyph::Key:
-        oval(4, 4, 12, 12);
-        path({{10, 10}, {17, 17}, {19, 15}});
-        stroke(14, 14, 16, 12);
-        break;
-    case Glyph::Cross:
-        path({{9, 4}, {14, 4}, {14, 9}, {19, 9}, {19, 14}, {14, 14}, {14, 19},
-              {9, 19}, {9, 14}, {4, 14}, {4, 9}, {9, 9}, {9, 4}});
-        break;
-    case Glyph::Tower:
-        path({{5, 18}, {5, 5}, {8, 5}, {8, 8}, {11, 8}, {11, 5}, {14, 5}, {14, 8},
-              {17, 8}, {17, 5}, {20, 5}, {20, 18}, {5, 18}});
-        stroke(12, 13, 12, 18);
-        break;
-    case Glyph::Leaf:
-        path({{5, 15}, {5, 10}, {9, 6}, {18, 4}, {17, 12}, {13, 17}, {8, 17}, {5, 15}});
-        stroke(4, 19, 13, 10);
-        break;
-    case Glyph::Note:
-        path({{10, 14}, {10, 4}, {17, 7}, {17, 10}, {10, 7}});
-        oval(4, 13, 11, 18);
-        break;
-    case Glyph::Drop:
-        path({{11, 3}, {5, 11}, {5, 15}, {8, 18}, {14, 18}, {17, 15}, {17, 11}, {11, 3}});
-        path({{8, 13}, {9, 15}, {11, 16}});
-        break;
-    case Glyph::Flower:
-        oval(8, 3, 14, 10);
-        oval(13, 8, 20, 14);
-        oval(8, 13, 14, 20);
-        oval(2, 8, 9, 14);
-        oval(9, 9, 14, 14);
-        break;
-    case Glyph::Flame:
-        path({{11, 3}, {13, 8}, {15, 10}, {17, 7}, {19, 13}, {17, 17}, {13, 19},
-              {8, 18}, {5, 15}, {5, 11}, {8, 8}, {8, 13}, {11, 9}, {11, 3}});
-        break;
-    case Glyph::Mountain:
-        path({{3, 18}, {10, 5}, {13, 11}, {16, 8}, {21, 18}, {3, 18}});
-        path({{7, 11}, {10, 13}, {13, 11}});
-        break;
-    case Glyph::Eye:
-        path({{3, 11}, {7, 7}, {11, 6}, {16, 7}, {20, 11}, {16, 15}, {11, 16}, {7, 15}, {3, 11}});
-        oval(9, 9, 14, 14);
-        break;
-    case Glyph::Feather:
-        path({{4, 19}, {7, 16}, {7, 10}, {12, 5}, {19, 4}, {18, 10}, {13, 15}, {7, 16}});
-        stroke(7, 16, 15, 8);
-        stroke(12, 12, 16, 12);
-        break;
-    case Glyph::Moon:
-        path({{14, 4}, {9, 4}, {5, 7}, {4, 12}, {6, 16}, {10, 19}, {15, 18}, {18, 15},
-              {14, 15}, {10, 12}, {10, 8}, {14, 4}});
-        break;
-    case Glyph::Hammer:
-        path({{8, 6}, {11, 3}, {19, 10}, {16, 14}, {8, 6}});
-        path({{12, 10}, {5, 17}, {7, 19}, {14, 12}});
-        break;
-    case Glyph::Sun:
-        oval(7, 7, 16, 16);
-        stroke(11, 2, 11, 5);
-        stroke(11, 18, 11, 21);
-        stroke(2, 11, 5, 11);
-        stroke(18, 11, 21, 11);
-        break;
-    case Glyph::Compass:
-        path({{5, 18}, {9, 5}, {19, 16}, {12, 14}, {5, 18}});
-        stroke(9, 6, 12, 14);
-        break;
-    case Glyph::Break:
+    switch (glyph) {
+    case ComboGlyph::Break:
         path({{11, 4}, {5, 11}, {9, 16}});
         path({{13, 6}, {18, 11}, {11, 18}});
         path({{13, 7}, {9, 11}, {13, 12}, {10, 16}});
         break;
-    case Glyph::Topple:
+    case ComboGlyph::Topple:
         path({{5, 7}, {11, 13}, {17, 7}});
         stroke(5, 17, 17, 17);
         break;
-    case Glyph::Daze:
+    case ComboGlyph::Daze:
         path({{11, 3}, {13, 9}, {19, 11}, {13, 13}, {11, 19}, {9, 13},
             {3, 11}, {9, 9}, {11, 3}});
-        break;
-    case Glyph::Unknown:
-        oval(5, 5, 18, 18);
-        stroke(11, 10, 11, 13);
         break;
     }
     SelectObject(dc, oldBrush);
@@ -993,6 +868,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     const auto order = UpdateBars(data, bars, now);
     const int right = area.right - 12;
     const int titleLeft = 13;
+    const int nameLeft = 33;
     const int dpsRight = right - 205;
     const int critRight = right - 141;
     const int highestRight = right - 56;
@@ -1028,26 +904,23 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
         for (unsigned rank = 0; rank < data.actorCount; ++rank) {
             const unsigned slot = order[rank];
             const auto& actor = data.actors[slot];
-            const auto style = StyleFor(actor.character);
+            const auto color = CharacterColor(actor.character);
             const int top = RowTop + static_cast<int>(rank) * RowPitch(dense);
             const int bottom = top + RowPitch(dense) - 4;
-            const int trackStart = 42;
+            const int trackStart = nameLeft;
             const int trackEnd = right + 4;
             const int fillEnd = trackStart + static_cast<int>(
                 std::round((trackEnd - trackStart) * bars.widths[slot]));
             Fill(dc, {trackStart, bottom - 3, trackEnd, bottom}, track);
             if (fillEnd > trackStart) {
-                Fill(dc, {trackStart, bottom - 3, fillEnd, bottom}, Blend(track, style.color, 82));
-                Fill(dc, {trackStart, bottom - 3, fillEnd, bottom - 2}, Blend(style.color, light, 30));
+                Fill(dc, {trackStart, bottom - 3, fillEnd, bottom}, Blend(track, color, 82));
+                Fill(dc, {trackStart, bottom - 3, fillEnd, bottom - 2}, Blend(color, light, 30));
             }
-            const bool largerIcon = style.glyph == Glyph::Blade ||
-                style.glyph == Glyph::Daggers || style.glyph == Glyph::Shield;
-            const int iconSize = largerIcon ? 24 : 22;
-            DrawGlyph(dc, 24 - iconSize / 2, top + (bottom - top - 4 - iconSize) / 2, style, iconSize);
+            DrawCharacterMarker(dc, top, bottom - 4, color);
             const auto name = CharacterName(actor.character);
             swprintf(value, std::size(value), L"Member %u", slot + 1);
             SelectObject(dc, font);
-            DrawTextLine(dc, name ? name : value, {50, top, dpsRight - 60, bottom - 4},
+            DrawTextLine(dc, name ? name : value, {nameLeft, top, dpsRight - 60, bottom - 4},
                 DT_LEFT | DT_END_ELLIPSIS, light);
             SelectObject(dc, numbers);
             FormatAmount(value, actor.damage / elapsed, true);
@@ -1067,7 +940,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
         Fill(dc, {titleLeft, top, right, top + 1}, track);
         SelectObject(dc, cooldownHeading);
         constexpr COLORREF colors[]{RGB(241, 165, 190), RGB(183, 218, 145), RGB(253, 218, 141)};
-        constexpr Glyph icons[]{Glyph::Break, Glyph::Topple, Glyph::Daze};
+        constexpr ComboGlyph icons[]{ComboGlyph::Break, ComboGlyph::Topple, ComboGlyph::Daze};
         DrawTextLine(dc, data.showDamage ? L"Combo Arts Cooldowns" : L"Companions",
             {titleLeft, top + 2, right, top + CooldownHeaderHeight}, DT_LEFT, muted);
         SelectObject(dc, font);
@@ -1077,8 +950,9 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
             const auto name = CharacterName(ally.character);
             SIZE nameSize{};
             GetTextExtentPoint32W(dc, name, static_cast<int>(std::wcslen(name)), &nameSize);
-            const int iconStart = titleLeft + nameSize.cx + 3;
-            DrawTextLine(dc, name, {titleLeft, y, iconStart, y + CooldownRowHeight}, DT_LEFT, light);
+            const int iconStart = nameLeft + nameSize.cx + 3;
+            DrawCharacterMarker(dc, y, y + CooldownRowHeight, CharacterColor(ally.character));
+            DrawTextLine(dc, name, {nameLeft, y, iconStart, y + CooldownRowHeight}, DT_LEFT, light);
             if (std::none_of(ally.seconds.begin(), ally.seconds.end(), [](float seconds) { return seconds >= 0; })) {
                 DrawTextLine(dc, L"No tracked combo Arts", {iconStart, y, right, y + CooldownRowHeight},
                     DT_LEFT, muted);
@@ -1094,7 +968,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
                     DrawStatusTile(dc, x, iconY, CooldownIconSize,
                         ready ? statusIcons.ready[i] : statusIcons.cooling[i]);
                 else
-                    DrawGlyph(dc, x, iconY, {color, icons[i]}, CooldownIconSize);
+                    DrawFallbackComboGlyph(dc, x, iconY, icons[i], color, CooldownIconSize);
                 x += CooldownIconSize;
                 if (!ready) {
                     swprintf(value, std::size(value), L"%.1fs", (std::max)(0.1F, seconds));

@@ -75,6 +75,8 @@ int main(int argc, char** argv) {
     assert(pixel(230, bar + RowPitch(false) * 2) == RGB(76, 63, 54));
     assert(pixel(230, bar + RowPitch(false) * 2 - 3) == RGB(48, 40, 34));
     const int firstCooldown = StatsHeight(demo.actorCount, false) + CooldownHeaderHeight;
+    assert(pixel(21, RowTop + 12) == CharacterColor(1));
+    assert(pixel(21, firstCooldown + CooldownRowHeight / 2) == CharacterColor(2));
     const auto hasText = [&](int left, int top, int right) {
         for (int y = top; y < top + CooldownRowHeight; ++y) {
             for (int x = left; x < right; ++x) {
@@ -83,11 +85,11 @@ int main(int argc, char** argv) {
         }
         return false;
     };
-    assert(hasText(54, firstCooldown, 72));  // First icon packs beside the name.
-    assert(hasText(80, firstCooldown, 104));  // Topple countdown.
-    assert(hasText(121, firstCooldown, 143));  // Daze ready.
-    assert(hasText(57, firstCooldown + CooldownRowHeight, 74)); // Fiora's Break ready.
-    assert(!hasText(88, firstCooldown + CooldownRowHeight, 115)); // Ready icon has no timer.
+    assert(hasText(74, firstCooldown, 92));  // First icon packs beside the name.
+    assert(hasText(100, firstCooldown, 124));  // Topple countdown.
+    assert(hasText(141, firstCooldown, 163));  // Daze ready.
+    assert(hasText(77, firstCooldown + CooldownRowHeight, 94)); // Fiora's Break ready.
+    assert(!hasText(108, firstCooldown + CooldownRowHeight, 135)); // Ready icon has no timer.
     BITMAPFILEHEADER file{};
     file.bfType = 0x4d42;
     file.bfOffBits = sizeof(file) + sizeof(dib);
