@@ -72,7 +72,9 @@ $supersededCheatHashes = @(
     '561AFAA73D2C1AE8BAB586F5D3A711BDF496BAB65BD9824E5611F0A28BAE5EDC',
     '055A3167A146DA33957C44346D1BF2F0E458971BAB7D13ECA22E5451DD814811',
     'A41DC7CD6840E101544306B5FC3C7A343F5EA21B2C3B454797DC4D97259F7F55',
-    'C7D09389174C1E613B3640EA0F3A6EAC8EAFBF371393FE479B7371E5D2748351'
+    'C7D09389174C1E613B3640EA0F3A6EAC8EAFBF371393FE479B7371E5D2748351',
+    '2CACCC2F09E33B0DBA8C7E3CE564671AD4B19850513D078124A5BA992D9E85C2',
+    '56B11E3940E00BA04AF5184A43EF7B9FC7595ADF0BB07D0F2941FDD7DFBABAB6'
 )
 $baseline = $env:MONADO_NEXT_BASELINE_DIR
 if (!$baseline) { $baseline = Join-Path $package '.local/xcde-baseline' }
@@ -233,16 +235,32 @@ try {
     $selectionFiles = @{}
     $migrate = Test-Path -LiteralPath $legacy
     $migrated = $false
+    $upgrade = $false
+    $cheatReplaced = $false
     if ($migrate) {
         if (Test-Path -LiteralPath $mod) { throw "Both combat meter packages already exist in '$Profile'." }
-        foreach ($path in (Split-Path -Parent $modsRoot), $modsRoot, $legacy, (Split-Path -Parent $legacyCheat), $legacyCheat) {
+    } elseif (Test-Path -LiteralPath $mod) {
+        if (!(Test-Path -LiteralPath $installedCheat -PathType Leaf)) {
+            throw "The profile already contains a different package: $mod"
+        }
+        $upgrade = !(Test-CurrentCheat $installedCheat)
+    }
+    if ($migrate -or $upgrade) {
+        $priorFolder = if ($migrate) { $legacy } else { $mod }
+        $priorCheatPath = if ($migrate) { $legacyCheat } else { $installedCheat }
+        foreach ($path in (Split-Path -Parent $modsRoot), $modsRoot, $priorFolder, (Split-Path -Parent $priorCheatPath), $priorCheatPath) {
             $item = Get-Item -LiteralPath $path
             if ($item.FullName -ne [IO.Path]::GetFullPath($path) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                throw "The legacy package path could not be verified: $path"
+                throw "The existing package path could not be verified: $path"
             }
         }
-        if ((Hash $legacyCheat) -notin $supersededCheatHashes) { throw "The legacy package contains an unrecognized cheat file: $legacyCheat" }
-        $priorCheat = [IO.File]::ReadAllText($legacyCheat)
+        $priorCheat = [IO.File]::ReadAllText($priorCheatPath)
+        $normalized = $priorCheat.Replace("`r`n", "`n")
+        $previousLabel = [IO.File]::ReadAllText($cheat).Replace("`r`n", "`n").Replace('[Show Combo Arts Cooldowns]', '[Show AI Art Cooldown]')
+        if (($migrate -and (Hash $priorCheatPath) -notin $supersededCheatHashes) -or
+            ($upgrade -and $normalized -cne $previousLabel)) {
+            throw "The existing package contains an unrecognized cheat file: $priorCheatPath"
+        }
         foreach ($file in '.cheats_enabled.tsv', '.disabled.txt') {
             $path = Join-Path $modsRoot $file
             if (Test-Path -LiteralPath $path -PathType Leaf) {
@@ -253,12 +271,6 @@ try {
             }
         }
     }
-    if (Test-Path -LiteralPath $mod) {
-        if (!(Test-Path -LiteralPath $installedCheat -PathType Leaf) -or !(Test-CurrentCheat $installedCheat)) {
-            throw "The profile already contains a different package: $mod"
-        }
-    }
-
     $registered = @(@($previous.Profiles) + @($Profile) | Where-Object { $_ } | Select-Object -Unique)
     $priorExecutable = $original
     $priorManifest = if (Test-Path -LiteralPath $manifest) { Get-Content -LiteralPath $manifest -Raw }
@@ -287,15 +299,21 @@ try {
         if ($migrate) {
             [IO.Directory]::Move($legacy, $mod)
             $migrated = $true
+        }
+        if ($migrate -or $upgrade) {
             Write-AtomicText $installedCheat ([IO.File]::ReadAllText($cheat))
+            $cheatReplaced = $true
             foreach ($path in $selectionFiles.Keys) {
                 $text = $selectionFiles[$path]
                 if ([IO.Path]::GetFileName($path) -eq '.disabled.txt') {
-                    $updated = $text -creplace '(?m)^Party DPS(?=\r?$)', $packageName
+                    $updated = if ($migrate) { $text -creplace '(?m)^Party DPS(?=\r?$)', $packageName } else { $text }
                 } else {
-                    $updated = $text -creplace '(?m)^Party DPS\tShow Party DPS(?=\r?$)', "$packageName`tShow DPS Meter"
-                    $updated = $updated -creplace '(?m)^Party DPS\tShow AI Art Cooldowns(?=\r?$)', "$packageName`tShow AI Art Cooldown"
-                    $updated = $updated -creplace '(?m)^Party DPS\tKeep visible in menus and cutscenes(?:\r?\n|\r?$)', ''
+                    $updated = $text -creplace '(?m)^Xeno Combat Tools\tShow AI Art Cooldown(?=\r?$)', "$packageName`tShow Combo Arts Cooldowns"
+                    if ($migrate) {
+                        $updated = $updated -creplace '(?m)^Party DPS\tShow Party DPS(?=\r?$)', "$packageName`tShow DPS Meter"
+                        $updated = $updated -creplace '(?m)^Party DPS\tShow AI Art Cooldowns(?=\r?$)', "$packageName`tShow Combo Arts Cooldowns"
+                        $updated = $updated -creplace '(?m)^Party DPS\tKeep visible in menus and cutscenes(?:\r?\n|\r?$)', ''
+                    }
                 }
                 if ($updated -cne $text) { Write-AtomicText $path $updated }
             }
@@ -304,9 +322,11 @@ try {
             if ($LASTEXITCODE) { throw 'Monado Next rejected the Xeno Combat Tools profile entry.' }
         }
     } catch {
+        if ($cheatReplaced) { Write-AtomicText $installedCheat $priorCheat }
         if ($migrated) {
-            Write-AtomicText $installedCheat $priorCheat
             [IO.Directory]::Move($mod, $legacy)
+        }
+        if ($cheatReplaced) {
             foreach ($path in $selectionFiles.Keys) { Write-AtomicText $path $selectionFiles[$path] }
         }
         if ($currentHash -ne $meterHash -and (Hash $game) -eq $meterHash) { Install-Executable $priorExecutable }

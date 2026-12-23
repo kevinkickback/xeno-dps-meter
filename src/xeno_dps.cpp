@@ -23,7 +23,9 @@ constexpr unsigned MaxParticipants = 64;
 // The damage HUD copies result bit 8 into its critical-animation flag.
 constexpr uint32_t CriticalHitFlag = 1u << 8;
 constexpr ULONGLONG QuietMs = 4500;
-constexpr int PanelWidth = 416;
+constexpr int OverlayPixels(int pixels) { return (pixels * 6 + 2) / 5; }
+constexpr int LayoutWidth = 416;
+constexpr int PanelWidth = OverlayPixels(LayoutWidth);
 // Existing X settings are left offsets for the original 328-pixel panel.
 constexpr int SavedPositionWidth = 328;
 constexpr int PanelCornerDiameter = 22;
@@ -84,7 +86,7 @@ bool compact = false;
 constexpr std::wstring_view DpsPackage = L"Xeno Combat Tools";
 constexpr std::wstring_view LegacyPackage = L"Party DPS";
 constexpr std::string_view DpsToggle = "Xeno Combat Tools\tShow DPS Meter";
-constexpr std::string_view CooldownToggle = "Xeno Combat Tools\tShow AI Art Cooldown";
+constexpr std::string_view CooldownToggle = "Xeno Combat Tools\tShow Combo Arts Cooldowns";
 constexpr unsigned DamageFeature = 1;
 constexpr unsigned CooldownFeature = 2;
 std::filesystem::path profileMods;
@@ -141,8 +143,10 @@ unsigned ProfileFeatures() {
     const bool legacy = installed == LegacyPackage;
     if (HasLine(profileMods / L".disabled.txt", legacy ? "Party DPS" : "Xeno Combat Tools")) return 0;
     const auto selected = profileMods / L".cheats_enabled.tsv";
+    const bool cooldowns = legacy ? HasLine(selected, "Party DPS\tShow AI Art Cooldowns") :
+        HasLine(selected, CooldownToggle) || HasLine(selected, "Xeno Combat Tools\tShow AI Art Cooldown");
     return (HasLine(selected, legacy ? "Party DPS\tShow Party DPS" : DpsToggle) ? DamageFeature : 0) |
-        (HasLine(selected, legacy ? "Party DPS\tShow AI Art Cooldowns" : CooldownToggle) ? CooldownFeature : 0);
+        (cooldowns ? CooldownFeature : 0);
 }
 
 void SetFeatures(unsigned enabled) {
@@ -523,8 +527,9 @@ Meter Snapshot() {
     snapshot.showDamage = (active & DamageFeature) != 0;
     for (size_t i = 0; (active & CooldownFeature) && i < snapshot.cooldowns.size(); ++i) {
         const auto& sample = latestCooldowns[i];
-        if (sample.character && sample.character == party[i + 1] && sample.world == world &&
-            now - sample.sampledAt <= 500)
+        // Native Arts ticks can pause while the field HUD stays visible (such as opening a chest).
+        // Keep the last native value for the same formation and let the common HUD gate handle visibility.
+        if (sample.character && sample.character == party[i + 1] && sample.world == world)
             snapshot.cooldowns[i] = sample;
     }
     ReleaseSRWLockExclusive(&lock);
@@ -764,10 +769,14 @@ int CooldownHeight(const CooldownRows& rows) {
     return count ? CooldownHeaderHeight + CooldownRowHeight * static_cast<int>(count) + 5 : 0;
 }
 
-int PanelHeight(unsigned actors, bool dense, bool moving, const CooldownRows& rows = {}, bool showDamage = true) {
+int LayoutHeight(unsigned actors, bool dense, bool moving, const CooldownRows& rows, bool showDamage) {
     const int cooldowns = CooldownHeight(rows);
     return (showDamage || !cooldowns ? StatsHeight(actors, dense) : HeaderHeight) + cooldowns
         + (moving ? FooterHeight : 0);
+}
+
+int PanelHeight(unsigned actors, bool dense, bool moving, const CooldownRows& rows = {}, bool showDamage = true) {
+    return OverlayPixels(LayoutHeight(actors, dense, moving, rows, showDamage));
 }
 
 POINT PanelOffset(POINT saved, RECT client, int height) {
@@ -842,23 +851,22 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     constexpr auto gold = RGB(249, 205, 119);
     constexpr auto track = RGB(76, 63, 54);
     const int clip = SaveDC(dc);
+    if (!clip) return;
     const auto shape = CreateRoundRectRgn(0, 0, area.right, area.bottom,
-        PanelCornerDiameter, PanelCornerDiameter);
-    if (shape && clip) SelectClipRgn(dc, shape);
+        OverlayPixels(PanelCornerDiameter), OverlayPixels(PanelCornerDiameter));
+    if (shape) SelectClipRgn(dc, shape);
+    const auto deviceArea = area;
+    const auto logicalHeight = LayoutHeight(data.actorCount, dense, unlockedPanel, data.cooldowns, data.showDamage);
+    SetMapMode(dc, MM_ANISOTROPIC);
+    SetWindowExtEx(dc, LayoutWidth, logicalHeight, nullptr);
+    SetViewportExtEx(dc, area.right, area.bottom, nullptr);
+    area = {0, 0, LayoutWidth, logicalHeight};
     Fill(dc, area, RGB(48, 40, 34));
     for (int y = 0; y < HeaderHeight; ++y) {
         const auto shade = Blend(RGB(89, 73, 58), RGB(58, 47, 40), 100 * y / HeaderHeight);
         Fill(dc, {0, y, area.right, y + 1}, shade);
     }
     Fill(dc, {0, HeaderHeight - 1, area.right, HeaderHeight}, RGB(95, 79, 65));
-    const auto border = CreateSolidBrush(unlockedPanel ? gold : RGB(143, 124, 102));
-    if (shape) {
-        FrameRgn(dc, shape, border, 1, 1);
-        DeleteObject(shape);
-    } else {
-        FrameRect(dc, &area, border);
-    }
-    DeleteObject(border);
 
     const auto font = CreateFontW(-15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
@@ -875,7 +883,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     const auto drawColumn = [&](int columnRight, const wchar_t* text, int top, int bottom, COLORREF color) {
         DrawTextLine(dc, text, {columnRight - 72, top, columnRight, bottom}, DT_RIGHT, color);
     };
-    const auto title = !data.showDamage ? L"AI Art Cooldowns" :
+    const auto title = !data.showDamage ? L"Combo Arts Cooldowns" :
         data.enemyName[0] ? data.enemyName.data() : L"Party DPS";
     DrawTextLine(dc, title, {titleLeft, 0, right - (data.showDamage && data.started ? 120 : 0), HeaderHeight},
         DT_LEFT | DT_END_ELLIPSIS, accent);
@@ -938,14 +946,16 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
         SelectObject(dc, caption);
         constexpr COLORREF colors[]{RGB(241, 165, 190), RGB(183, 218, 145), RGB(253, 218, 141)};
         constexpr Glyph icons[]{Glyph::Break, Glyph::Topple, Glyph::Daze};
-        constexpr int iconStart = 116;
-        DrawTextLine(dc, data.showDamage ? L"AI Arts" : L"Companions",
+        DrawTextLine(dc, data.showDamage ? L"Combo Arts Cooldowns" : L"Companions",
             {titleLeft, top + 2, right, top + CooldownHeaderHeight}, DT_LEFT, muted);
         int y = top + CooldownHeaderHeight;
         for (const auto& ally : data.cooldowns) {
             if (!ally.character) continue;
-            DrawTextLine(dc, CharacterName(ally.character), {titleLeft, y, iconStart - 8, y + CooldownRowHeight},
-                DT_LEFT | DT_END_ELLIPSIS, light);
+            const auto name = CharacterName(ally.character);
+            SIZE nameSize{};
+            GetTextExtentPoint32W(dc, name, static_cast<int>(std::wcslen(name)), &nameSize);
+            const int iconStart = titleLeft + nameSize.cx + 6;
+            DrawTextLine(dc, name, {titleLeft, y, iconStart, y + CooldownRowHeight}, DT_LEFT, light);
             if (std::none_of(ally.seconds.begin(), ally.seconds.end(), [](float seconds) { return seconds >= 0; })) {
                 DrawTextLine(dc, L"No tracked combo Arts", {iconStart, y, right, y + CooldownRowHeight},
                     DT_LEFT, muted);
@@ -974,7 +984,15 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     SelectObject(dc, oldFont);
     DeleteObject(font);
     DeleteObject(caption);
-    if (clip) RestoreDC(dc, clip);
+    RestoreDC(dc, clip);
+    const auto border = CreateSolidBrush(unlockedPanel ? gold : RGB(143, 124, 102));
+    if (shape) {
+        FrameRgn(dc, shape, border, 1, 1);
+        DeleteObject(shape);
+    } else {
+        FrameRect(dc, &deviceArea, border);
+    }
+    DeleteObject(border);
 }
 
 LRESULT CALLBACK HudProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -982,7 +1000,7 @@ LRESULT CALLBACK HudProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) 
     if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (message == WM_SIZE && LOWORD(lparam) && HIWORD(lparam)) {
         const auto region = CreateRoundRectRgn(0, 0, LOWORD(lparam), HIWORD(lparam),
-            PanelCornerDiameter, PanelCornerDiameter);
+            OverlayPixels(PanelCornerDiameter), OverlayPixels(PanelCornerDiameter));
         if (region && !SetWindowRgn(hwnd, region, FALSE)) DeleteObject(region);
     }
     if (message != WM_PAINT) return DefWindowProcW(hwnd, message, wparam, lparam);

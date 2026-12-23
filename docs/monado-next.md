@@ -5,10 +5,10 @@
 Run **Install Monado DPS.ps1** with Monado Next 0.1.7 closed and its Switch 2 Edition 2.0.0 game already built. The installer relinks the executable with the local lifted game objects, verifies the original build, and imports the **Xeno Combat Tools** package into the active custom profile. If the launcher is set to **Vanilla**, the installer creates a **DPS Meter** profile that can be selected in **Mods & cheats**.
 
 1. In Monado Next, select the profile containing **Xeno Combat Tools**. Leave the package checked under **Mods & cheats → Installed packages**, then click **Play game**.
-2. Open **F1 → Cheats** and enable **Show DPS Meter**. It starts off on a fresh install. Disable the entry to stop tracking. The **Vanilla** profile leaves tracking off.
+2. Open **F1 → Cheats** and enable **Show DPS Meter**, **Show Combo Arts Cooldowns**, or both. They start off on a fresh install. The **Vanilla** profile leaves tracking off.
 3. Run **Install Monado DPS.ps1 -Uninstall** to restore the original EXE and its launcher hook marker. The backup is under `Game files/monado-data/party-dps`.
 
-In **Installed packages**, the **Xeno Combat Tools** checkbox controls whether the package loads the next time you play. The indented **Show DPS Meter** checkbox is a read-only preview of the profile's saved F1 setting. Use F1 to change it.
+In **Installed packages**, the **Xeno Combat Tools** checkbox controls whether the package loads the next time you play. The two indented entries show the profile's saved settings. Use F1 to change them.
 
 The installer does not launch the game or change the runtime DLL. Monado Next itself normally syncs its bundled DLL at launch if the installed copy differs. Reinstall the meter if a Monado Next rebuild restores the compatible original executable. An updated game or launcher build needs its own compatibility check.
 
@@ -25,7 +25,7 @@ If F1 enables the cheat and the meter remains hidden, `Game files/monado-dps-sta
 - The meter appears in the field and during fights once the party is loaded or the game reports party damage in the current area. It hides at the title screen, during map loads, and in native fullscreen menus such as the pause, party, and shop screens. Visibility follows the game's active screen.
 - The meter hides during cutscenes and dialogue detected by the game's event state and returns when the event ends. Set `HideDuringEvents=0` in `Game files/monado-dps.ini` and relaunch to keep it visible during those scenes.
 - The panel keeps the last totals when it hides and restores them when you resume gameplay. Native battle results close the fight when available. The fallback closes it after 4.5 seconds without a tracked hit, which can split a fight during a long gap between hits. The displayed timer stops advancing with the last hit.
-- Edit `Game files/monado-dps.ini` and relaunch to choose `Theme=native` for standard spacing or `Theme=compact` for tighter rows. `Opacity` ranges from 100 to 255. Set `X=-2` and `Y=-1` to restore the default spot beside the minimap. At 2560 × 1440 the panel's top-left corner is at X=1786, Y=40. Existing saved positions keep the same right edge.
+- Edit `Game files/monado-dps.ini` and relaunch to choose `Theme=native` for standard spacing or `Theme=compact` for tighter rows. `Opacity` ranges from 100 to 255. Set `X=-2` and `Y=-1` to restore the default spot beside the minimap. Existing saved positions keep the same right edge.
 
 The meter reads the direct and linked damage dispatches used by Monado Next's battle cheats. It looks up each contributing actor in the game's battle roster and uses the character row where it can be resolved. Numbered labels are retained for unrecognized actors. This prototype measures damage dispatches, including possible overkill. [Monado Next battle hooks](https://github.com/danekon1/monado-next/blob/main/patches/interface-runtime.patch#L222) · [Character rows](https://xenobladedata.github.io/xb1de/bdat/bdat_common/BTL_pclist.html)
 

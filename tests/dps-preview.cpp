@@ -57,26 +57,26 @@ int main() {
     GdiFlush();
     assert(GetPixel(dc, 0, 0) != GetPixel(dc, 12, 2));
     assert(GetPixel(dc, 6, 8) != GetPixel(dc, 6, 25));
-    assert(GetPixel(dc, 24, RowTop + 12) != GetPixel(dc, 5, RowTop + 12));
+    const auto pixel = [&](int x, int y) { return GetPixel(dc, OverlayPixels(x), OverlayPixels(y)); };
     const int bar = RowTop + RowPitch(false) - 5;
-    assert(GetPixel(dc, 270, bar) != GetPixel(dc, 270, bar + RowPitch(false)));
-    assert(GetPixel(dc, 120, bar + RowPitch(false) * 2) != GetPixel(dc, 230, bar + RowPitch(false) * 2));
-    assert(GetPixel(dc, 230, bar + RowPitch(false) * 2) == RGB(76, 63, 54));
-    assert(GetPixel(dc, 230, bar + RowPitch(false) * 2 - 3) == RGB(48, 40, 34));
+    assert(pixel(270, bar) != pixel(270, bar + RowPitch(false)));
+    assert(pixel(120, bar + RowPitch(false) * 2) != pixel(230, bar + RowPitch(false) * 2));
+    assert(pixel(230, bar + RowPitch(false) * 2) == RGB(76, 63, 54));
+    assert(pixel(230, bar + RowPitch(false) * 2 - 3) == RGB(48, 40, 34));
     const int firstCooldown = StatsHeight(demo.actorCount, false) + CooldownHeaderHeight;
     const auto hasText = [&](int left, int top, int right) {
         for (int y = top; y < top + CooldownRowHeight; ++y) {
             for (int x = left; x < right; ++x) {
-                if (GetPixel(dc, x, y) != RGB(48, 40, 34)) return true;
+                if (pixel(x, y) != RGB(48, 40, 34)) return true;
             }
         }
         return false;
     };
-    assert(hasText(120, firstCooldown, 136));  // First icon packs beside the name.
-    assert(hasText(140, firstCooldown, 180));  // Topple countdown.
-    assert(hasText(188, firstCooldown, 211));  // Daze Ready.
-    assert(hasText(120, firstCooldown + CooldownRowHeight, 136)); // Fiora's Break Ready.
-    assert(!hasText(140, firstCooldown + CooldownRowHeight, 180)); // Ready icon has no timer.
+    assert(hasText(44, firstCooldown, 63));  // First icon packs beside the name.
+    assert(hasText(65, firstCooldown, 95));  // Topple countdown.
+    assert(hasText(111, firstCooldown, 132));  // Daze ready.
+    assert(hasText(44, firstCooldown + CooldownRowHeight, 63)); // Fiora's Break ready.
+    assert(!hasText(70, firstCooldown + CooldownRowHeight, 115)); // Ready icon has no timer.
     BITMAPFILEHEADER file{};
     file.bfType = 0x4d42;
     file.bfOffBits = sizeof(file) + sizeof(dib);

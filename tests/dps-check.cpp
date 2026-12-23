@@ -23,6 +23,8 @@ int main() {
     assert(ProfileFeatures() == DamageFeature);
     std::ofstream(selector) << "Xeno Combat Tools\tShow AI Art Cooldown\n";
     assert(ProfileFeatures() == CooldownFeature);
+    std::ofstream(selector) << "Xeno Combat Tools\tShow Combo Arts Cooldowns\n";
+    assert(ProfileFeatures() == CooldownFeature);
     std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tShow DPS Meter\n";
     assert(ProfileFeatures() == (DamageFeature | CooldownFeature));
     std::ofstream(disabledMods) << "Xeno Combat Tools\n";
@@ -41,12 +43,12 @@ int main() {
     SetFeatures(DamageFeature | CooldownFeature);
     const RECT view{0, 0, 2560, 1440};
     const POINT place = PanelOffset({DefaultX, DefaultY}, view, PanelHeight(3, false, false));
-    assert(place.x == 1786 && place.y == 40);
+    assert(place.x + PanelWidth == 2202 && place.y == 40);
     const POINT custom = PanelOffset({700, 91}, view, PanelHeight(3, false, true));
     assert(custom.x + PanelWidth == 700 + SavedPositionWidth && custom.y == 91);
     const POINT configured = PanelOffset({1874, 40}, view, PanelHeight(3, false, false));
     assert(configured.x == place.x && configured.y == place.y);
-    assert(PanelWidth == 416 && PanelHeight(3, false, false) == 157);
+    assert(PanelWidth == 499 && PanelHeight(3, false, false) == 188);
 
     ControllerShortcuts pad;
     constexpr uint64_t otherButton = 1ULL << 7;
@@ -281,7 +283,7 @@ int main() {
     shulk[0] = EquippedArt{.id = 2, .reaction = 18, .equipped = 1, .flags = 12};
     shulk[1] = EquippedArt{.id = 18, .remaining = 0, .total = 30, .reaction = 18, .equipped = 1, .flags = 4};
     assert((EarliestComboArts(shulk) == std::array<float, 3>{0, -1, -1}));
-    assert(PanelHeight(3, false, true, cooldowns) == PanelHeight(3, false, true) + 45);
+    assert(PanelHeight(3, false, true, cooldowns) == PanelHeight(3, false, true) + OverlayPixels(45));
     std::array<char, 192> enemyText{"Little Vang"};
     Put(base + 0xa000, enemyText);
     Ctx enemyContext{};
@@ -295,7 +297,7 @@ int main() {
     assert(std::wstring_view{Snapshot().enemyName.data()} == L"Little Vang");
     SetFeatures(CooldownFeature);
     assert(!Snapshot().showDamage && Snapshot().cooldowns[0].character == 2);
-    assert(PanelHeight(0, false, false, cooldowns, false) == HeaderHeight + 45);
+    assert(PanelHeight(0, false, false, cooldowns, false) == OverlayPixels(HeaderHeight + 45));
     SetFeatures(DamageFeature);
     assert(Snapshot().showDamage && !Snapshot().cooldowns[0].character);
     SetFeatures(DamageFeature | CooldownFeature);
@@ -306,6 +308,8 @@ int main() {
     assert(latestCooldowns[0].character == 2);
     Put(formationAddress, std::array<uint16_t, 3>{1, 2, 4});
     latestCooldowns[0].sampledAt = GetTickCount64() - 501;
+    assert(Snapshot().cooldowns[0].seconds == cooldowns[0].seconds);
+    MonadoDpsObserveWorld(world + 0x10000);
     assert(!Snapshot().cooldowns[0].character);
     std::puts("PASS: controller input, placement, visibility, damage stats, and companion recast snapshots");
 }

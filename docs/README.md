@@ -26,7 +26,7 @@ Each release includes a SHA-256 checksum and GitHub build provenance. With GitHu
 
 The meter hides during game menus and detected cutscenes. Temporary hiding keeps tracking active. Crit % counts positive damage events flagged as critical by the game. Multi-hit Arts can contribute several events. After a battle, the meter keeps the last totals. The fallback can split a fight after a long gap between hits.
 
-**AI Arts** shows the soonest available equipped Break, Topple, and Daze Art for each AI companion. Pink is Break, green is Topple, and gold is Daze. Dimmed icons show seconds remaining. A bright icon means the cooldown has reached zero. The AI still chooses when to use the Art, and the target must meet its conditions. On Monado Next, **F1 → Cheats** has separate **Show DPS Meter** and **Show AI Art Cooldown** toggles.
+**Combo Arts Cooldowns** shows the soonest available equipped Break, Topple, and Daze Art for each AI companion. Dimmed icons show seconds remaining. A bright icon means the cooldown has reached zero. The AI still chooses when to use the Art, and the target must meet its conditions. On Monado Next, **F1 → Cheats** has separate **Show DPS Meter** and **Show Combo Arts Cooldowns** toggles.
 
 The DPS header follows the enemy named in the game's target HUD during combat and keeps the last name with the fight summary.
 

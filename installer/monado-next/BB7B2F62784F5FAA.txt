@@ -1,5 +1,5 @@
 [Show DPS Meter]
 40000000 00000000 00000000
 
-[Show AI Art Cooldown]
+[Show Combo Arts Cooldowns]
 40000000 00000000 00000000
