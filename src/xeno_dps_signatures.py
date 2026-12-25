@@ -13,6 +13,10 @@ for address in (0x2f4860, 0x2f4c70):
     )
 localized_name = "  c->x[30] = 0x7100607d40ULL; f_710057ec30(c);"
 ENEMY_NAME_EDITS[localized_name] = localized_name + "\n  MonadoDpsEnemyName(c);"
+TRIAL_SHOP_EDITS = {}
+for address, opening in ((0x3d0320, "true"), (0x3d0520, "false")):
+    entry = f"void f_7100{address:06x}(Ctx *__restrict c) {{"
+    TRIAL_SHOP_EDITS[entry] = entry + f"\n  MonadoDpsTrialShop({opening});"
 GUEST_SIGNATURES = {
     # The two native target-name callers and the renderer's localized-text lookup.
     0x2f4848: '9230fa97e1230079e1230091e00700f9e00314aa0da7fc97',
@@ -72,6 +76,14 @@ GUEST_SIGNATURES = {
     0x5b9220: '602100b0006c1a91',
     0x5b3cc0: 'c02100d000003d91',
     0x5b8710: '202200b000883591',
+    # Active loading sequences and the TrialShop constructor and destructor.
+    0x5b2f40: 'c02100b000a42b91c0035fd6',
+    0x5be6e0: 'c02100f000782b91c0035fd6',
+    0x5c80d0: 'c021009000043291c0035fd6',
+    0x5c8110: 'c021009000403291c0035fd6',
+    0x3d0320: '7f2303d5fd7bbca9f70b00f9f65702a9',
+    0x3d04e8: '880a40f982310090426829916002158b010540f99989f197',
+    0x3d0520: '7f2303d5ffc300d1fd7b01a9f44f02a9',
     # GetNpadState and the game's next instruction for each supported pad style.
     0x97aa28: 'e0030091a11300d1485f0194e2030091e00313aa',
     0x97aa94: 'a11300d1b8c20eb9315f0194e2030091e00313aa',

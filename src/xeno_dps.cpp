@@ -455,6 +455,8 @@ bool HasActiveParty(uint64_t world) {
 
 enum class HudState { Waiting, Gameplay, Menu, Event };
 
+std::atomic<unsigned> trialShops{0};
+
 HudState ScreenSequence(uint64_t world) {
     // Follow the live sequence lists used by 5B4890/5C2080. Compare their
     // native name getters without executing guest code on the overlay thread.
@@ -475,7 +477,11 @@ HudState ScreenSequence(uint64_t world) {
                 const auto nameGetter = Guest<uint64_t>(vtable + 0x10);
                 if (nameGetter == 0x71005C4DF0ULL || // SeqTitle
                     nameGetter == 0x71005B9220ULL || // SeqRebootMenu
-                    nameGetter == 0x71005B8710ULL)   // SeqMapJump
+                    nameGetter == 0x71005B8710ULL || // SeqMapJump
+                    nameGetter == 0x71005B2F40ULL || // SeqInitialize
+                    nameGetter == 0x71005BE6E0ULL || // SeqScenarioChange
+                    nameGetter == 0x71005C80D0ULL || // SeqResLoadWait
+                    nameGetter == 0x71005C8110ULL)   // SeqCFRWait
                     return HudState::Waiting;
                 if (nameGetter == 0x71005B3CC0ULL) state = HudState::Menu; // SeqFullScreenMenu
             }
@@ -503,6 +509,7 @@ HudState ReadHudState(bool hideDuringEvents, const char** detail = nullptr) {
     constexpr uint64_t eventFlags = (1ULL << 17) | (1ULL << 18) | (1ULL << 23) | (1ULL << 25);
     const auto sequence = ScreenSequence(world);
     if (sequence == HudState::Waiting) return report(sequence, "title-or-loading");
+    if (trialShops.load(std::memory_order_relaxed)) return report(HudState::Menu, "trial-shop");
     if (!HasActiveParty(world) && damageWorld != world)
         return report(HudState::Waiting, "no-party");
     if ((flags & fullscreenMenu) || sequence == HudState::Menu) return report(HudState::Menu, "fullscreen-menu");
@@ -565,8 +572,8 @@ Meter Snapshot() {
     const auto party = ActiveFormation(world);
     AcquireSRWLockExclusive(&lock);
     const auto now = GetTickCount64();
-    if (meter.active && now - meter.lastHit >= QuietMs) {
-        meter.participantCount = 0;
+    // Silence only ends a fight whose native engagement was never observed.
+    if (meter.active && !meter.participantCount && now - meter.lastHit >= QuietMs) {
         Finish(meter.lastHit);
     }
     Meter snapshot = meter;
@@ -1431,6 +1438,12 @@ void MonadoDpsObserveWorld(uint64_t world) {
         observedWorld.store(world, std::memory_order_relaxed);
 }
 
+void MonadoDpsTrialShop(bool opening) {
+    // Track the native TrialShop object's lifetime even if the overlay is off.
+    if (opening) trialShops.fetch_add(1, std::memory_order_relaxed);
+    else trialShops.fetch_sub(1, std::memory_order_relaxed);
+}
+
 void MonadoDpsReadingEnemyName(bool reading) {
     readingEnemyName = reading;
 }
@@ -1518,27 +1531,30 @@ void MonadoDpsDamage(Ctx* context, bool direct) {
         return;
     }
     const auto now = GetTickCount64();
-    if (!meter.active || now - meter.lastHit >= QuietMs) {
-        meter.participantCount = 0;
+    if (!meter.active || (!meter.participantCount && now - meter.lastHit >= QuietMs)) {
         Start(now);
     }
     lastDamageWorld.store(WorldFromManager(Guest<uint64_t>(context->x[19] + 8)), std::memory_order_relaxed);
     meter.lastHit = now;
     const auto end = meter.actors.begin() + meter.actorCount;
     auto found = std::find_if(meter.actors.begin(), end, [actor](const Actor& a) { return a.identity == actor; });
+    const auto character = found != end && found->character ? found->character : CharacterRow(context, direct);
+    if (found == end && character) {
+        // An actor can be recreated during a fight. Keep the character's accumulated stats.
+        found = std::find_if(meter.actors.begin(), end, [character](const Actor& a) { return a.character == character; });
+    }
     if (found == end && meter.actorCount < MaxActors) {
         ++meter.actorCount;
         *found = {.identity = actor};
     }
     if (found != meter.actors.begin() + meter.actorCount) {
+        if (!found->character && character) Trace("actor", actor, character);
+        found->identity = actor;
+        found->character = character;
         found->damage += damage;
         found->highestHit = (std::max)(found->highestHit, static_cast<uint32_t>(damage));
         ++found->hits;
         found->criticalHits += critical;
-        if (!found->character) {
-            found->character = CharacterRow(context, direct);
-            if (found->character) Trace("actor", actor, found->character);
-        }
     }
     Trace(direct ? "direct" : "linked", actor, Guest<uint64_t>(target), damage);
     ReleaseSRWLockExclusive(&lock);
