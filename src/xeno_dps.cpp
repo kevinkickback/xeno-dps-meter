@@ -455,6 +455,22 @@ bool HasActiveParty(uint64_t world) {
 
 enum class HudState { Waiting, Gameplay, Menu, Event };
 
+std::atomic<unsigned> trialShops{0};
+
+bool NativeLoadingIndicator(uint64_t world) {
+    // The world transition controller at +0x7c0 sets bit 6 of +0x7e0
+    // when it starts loading_mc. The separate save indicator uses bit 7.
+    return (Guest<uint32_t>(world + 0x7c0 + 0x7e0) & (1u << 6)) != 0;
+}
+
+bool FullscreenFade(uint64_t world) {
+    // Follow the same module and opacity reads as the game's isFadeTransparent.
+    const auto menu = WorldModule(world, 0x7100BD34E0ULL);
+    const auto fade = Guest<uint64_t>(menu + 0x40);
+    const auto opacity = Guest<float>(fade + 0x70);
+    return opacity >= 0.95F && opacity <= 1.0F;
+}
+
 HudState ScreenSequence(uint64_t world) {
     // Follow the live sequence lists used by 5B4890/5C2080. Compare their
     // native name getters without executing guest code on the overlay thread.
@@ -475,7 +491,11 @@ HudState ScreenSequence(uint64_t world) {
                 const auto nameGetter = Guest<uint64_t>(vtable + 0x10);
                 if (nameGetter == 0x71005C4DF0ULL || // SeqTitle
                     nameGetter == 0x71005B9220ULL || // SeqRebootMenu
-                    nameGetter == 0x71005B8710ULL)   // SeqMapJump
+                    nameGetter == 0x71005B8710ULL || // SeqMapJump
+                    nameGetter == 0x71005B2F40ULL || // SeqInitialize
+                    nameGetter == 0x71005BE6E0ULL || // SeqScenarioChange
+                    nameGetter == 0x71005C80D0ULL || // SeqResLoadWait
+                    nameGetter == 0x71005C8110ULL)   // SeqCFRWait
                     return HudState::Waiting;
                 if (nameGetter == 0x71005B3CC0ULL) state = HudState::Menu; // SeqFullScreenMenu
             }
@@ -496,6 +516,8 @@ HudState ReadHudState(bool hideDuringEvents, const char** detail = nullptr) {
     const auto damageWorld = lastDamageWorld.load(std::memory_order_relaxed);
     const auto world = currentWorld ? currentWorld : damageWorld;
     if (!world) return report(HudState::Waiting, "no-world");
+    if (NativeLoadingIndicator(world)) return report(HudState::Waiting, "loading-indicator");
+    if (FullscreenFade(world)) return report(HudState::Waiting, "fullscreen-fade");
     const auto flags = Guest<uint64_t>(world + 0x210);
     // The field HUD and BGM both test FullscreenMenu at bit 35.
     constexpr uint64_t fullscreenMenu = 1ULL << 35;
@@ -503,6 +525,7 @@ HudState ReadHudState(bool hideDuringEvents, const char** detail = nullptr) {
     constexpr uint64_t eventFlags = (1ULL << 17) | (1ULL << 18) | (1ULL << 23) | (1ULL << 25);
     const auto sequence = ScreenSequence(world);
     if (sequence == HudState::Waiting) return report(sequence, "title-or-loading");
+    if (trialShops.load(std::memory_order_relaxed)) return report(HudState::Menu, "trial-shop");
     if (!HasActiveParty(world) && damageWorld != world)
         return report(HudState::Waiting, "no-party");
     if ((flags & fullscreenMenu) || sequence == HudState::Menu) return report(HudState::Menu, "fullscreen-menu");
@@ -565,8 +588,8 @@ Meter Snapshot() {
     const auto party = ActiveFormation(world);
     AcquireSRWLockExclusive(&lock);
     const auto now = GetTickCount64();
-    if (meter.active && now - meter.lastHit >= QuietMs) {
-        meter.participantCount = 0;
+    // Silence only ends a fight whose native engagement was never observed.
+    if (meter.active && !meter.participantCount && now - meter.lastHit >= QuietMs) {
         Finish(meter.lastHit);
     }
     Meter snapshot = meter;
@@ -1431,6 +1454,12 @@ void MonadoDpsObserveWorld(uint64_t world) {
         observedWorld.store(world, std::memory_order_relaxed);
 }
 
+void MonadoDpsTrialShop(bool opening) {
+    // Track the native TrialShop object's lifetime even if the overlay is off.
+    if (opening) trialShops.fetch_add(1, std::memory_order_relaxed);
+    else trialShops.fetch_sub(1, std::memory_order_relaxed);
+}
+
 void MonadoDpsReadingEnemyName(bool reading) {
     readingEnemyName = reading;
 }
@@ -1518,27 +1547,44 @@ void MonadoDpsDamage(Ctx* context, bool direct) {
         return;
     }
     const auto now = GetTickCount64();
-    if (!meter.active || now - meter.lastHit >= QuietMs) {
-        meter.participantCount = 0;
+    if (!meter.active || (!meter.participantCount && now - meter.lastHit >= QuietMs)) {
         Start(now);
     }
     lastDamageWorld.store(WorldFromManager(Guest<uint64_t>(context->x[19] + 8)), std::memory_order_relaxed);
     meter.lastHit = now;
     const auto end = meter.actors.begin() + meter.actorCount;
     auto found = std::find_if(meter.actors.begin(), end, [actor](const Actor& a) { return a.identity == actor; });
+    const auto character = found != end && found->character ? found->character : CharacterRow(context, direct);
+    if (character && (found == end || !found->character)) {
+        auto known = std::find_if(meter.actors.begin(), end, [character](const Actor& a) { return a.character == character; });
+        if (known != end) {
+            // The recreated actor may have dealt damage before its character resolved.
+            if (found != end) {
+                known->damage += found->damage;
+                known->highestHit = (std::max)(known->highestHit, found->highestHit);
+                known->hits += found->hits;
+                known->criticalHits += found->criticalHits;
+                const auto last = meter.actors.begin() + --meter.actorCount;
+                if (found != last) {
+                    *found = *last;
+                    if (known == last) known = found;
+                }
+            }
+            found = known;
+        }
+    }
     if (found == end && meter.actorCount < MaxActors) {
         ++meter.actorCount;
         *found = {.identity = actor};
     }
     if (found != meter.actors.begin() + meter.actorCount) {
+        if (!found->character && character) Trace("actor", actor, character);
+        found->identity = actor;
+        found->character = character;
         found->damage += damage;
         found->highestHit = (std::max)(found->highestHit, static_cast<uint32_t>(damage));
         ++found->hits;
         found->criticalHits += critical;
-        if (!found->character) {
-            found->character = CharacterRow(context, direct);
-            if (found->character) Trace("actor", actor, found->character);
-        }
     }
     Trace(direct ? "direct" : "linked", actor, Guest<uint64_t>(target), damage);
     ReleaseSRWLockExclusive(&lock);

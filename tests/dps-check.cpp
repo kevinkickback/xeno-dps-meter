@@ -184,10 +184,54 @@ int main() {
     assert(result.actors[0].highestHit == 100 && result.actors[0].hits == 2 && result.actors[0].criticalHits == 1);
     assert(std::wcscmp(CharacterName(result.actors[0].character), L"Sharla") == 0);
 
-    meter.participantCount = 1;
+    Ctx encounter{};
+    encounter.x[1] = base + 0xd00;
+    encounter.x[2] = base + 0xd10;
+    Put<uint32_t>(base + 0xd08, 1);
+    Put<uint32_t>(base + 0xd18, 2);
+    MonadoDpsEncounter(&encounter, true);
+
+    const auto ally = base + 0x1a00;
+    Put<uint32_t>(ally + 0x30, 2);
+    Put<uint16_t>(ally + 0xac, 1);
+    Put(base + 0x2600 + 64, ally);
+    Put<uint32_t>(base + 0x2600 + 72, 4);
+    Put<uint32_t>(frame - 0x50, 4);
+    Put(frame - 0x80, ally);
     meter.lastHit = GetTickCount64() - QuietMs;
     result = Snapshot();
-    assert(!result.active && result.participantCount == 0 && result.actorCount == 1);
+    assert(result.active && result.participantCount == 1 && result.actors[0].damage == 150);
+    MonadoDpsDamage(&context, false);
+    result = Snapshot();
+    assert(result.active && result.actorCount == 2 && result.actors[0].damage == 150);
+
+    // A revived member's first hit can arrive before the new actor resolves.
+    const auto revived = base + 0x1b00;
+    Put<uint32_t>(revived + 0x30, 2);
+    Put<uint16_t>(revived + 0xac, 5);
+    Put<uint32_t>(frame - 0x50, 0x303);
+    Put(frame - 0x80, revived);
+    Put<uint32_t>(base + 0x2600 + 56, 0);
+    context.v[0].s32[0] = 125;
+    MonadoDpsDamage(&context, false);
+    result = Snapshot();
+    assert(result.actorCount == 3 && result.actors[2].character == 0 && result.actors[2].damage == 125);
+
+    Put(base + 0x2600 + 48, revived);
+    Put<uint32_t>(base + 0x2600 + 56, 3);
+    context.v[0].s32[0] = 50;
+    MonadoDpsDamage(&context, false);
+    result = Snapshot();
+    assert(result.actorCount == 2 && result.actors[0].character == 5 && result.actors[0].damage == 325);
+    assert(result.actors[0].highestHit == 125 && result.actors[0].hits == 4 && result.actors[0].criticalHits == 3);
+    MonadoDpsEncounter(&encounter, false);
+    assert(!Snapshot().active && Snapshot().actors[0].damage == 325);
+
+    // Damage-only encounters still time out when the engage event is missed.
+    MonadoDpsDamage(&context, false);
+    meter.lastHit = GetTickCount64() - QuietMs;
+    result = Snapshot();
+    assert(!result.active && result.participantCount == 0 && result.actors[0].damage == 50);
 
     lastDamageWorld.store(0);
     assert(ReadHudState(true) == HudState::Waiting);
@@ -234,7 +278,8 @@ int main() {
     assert(ReadHudState(true) == HudState::Gameplay);
     Put(runner + 0x70, base + 0x7008);
     Put(base + 0x7008, runner + 0x70);
-    for (auto getter : {0x71005c4df0ULL, 0x71005b9220ULL, 0x71005b8710ULL}) {
+    for (auto getter : {0x71005c4df0ULL, 0x71005b9220ULL, 0x71005b8710ULL,
+                        0x71005b2f40ULL, 0x71005be6e0ULL, 0x71005c80d0ULL, 0x71005c8110ULL}) {
         Put(base + 0x7110, getter);
         assert(ReadHudState(true) == HudState::Waiting);
     }
@@ -244,7 +289,33 @@ int main() {
     assert(ReadHudState(true) == HudState::Gameplay);
     Put(runner + 0x70, runner + 0x70);
     assert(ReadHudState(true) == HudState::Gameplay);
-    assert(Snapshot().actors[0].damage == 150);
+    MonadoDpsTrialShop(true);
+    assert(ReadHudState(true) == HudState::Menu);
+    assert(ReadHudState(false) == HudState::Menu);
+    MonadoDpsTrialShop(true);
+    MonadoDpsTrialShop(false);
+    assert(ReadHudState(true) == HudState::Menu);
+    MonadoDpsTrialShop(false);
+    assert(ReadHudState(true) == HudState::Gameplay);
+    assert(Snapshot().actors[0].damage == 50);
+
+    // The loading panel can outlive the active loading sequence.
+    const auto transitionFlags = base + 0x1000 + 0x7c0 + 0x7e0;
+    Put<uint32_t>(transitionFlags, 1u << 6);
+    assert(ReadHudState(false) == HudState::Waiting);
+    Put<uint32_t>(transitionFlags, 1u << 7);
+    assert(ReadHudState(true) == HudState::Gameplay);
+    Put<uint32_t>(transitionFlags, 0);
+
+    Put<uint64_t>(0x7100bd34e0ULL, base + 0xb10);
+    Put<int32_t>(base + 0xb10, 6);
+    Put(base + 0x2300 + 48, base + 0x7200);
+    Put(base + 0x7240, base + 0x7300);
+    Put<float>(base + 0x7370, 1.0F);
+    assert(ReadHudState(false) == HudState::Waiting);
+    Put<float>(base + 0x7370, 0.5F);
+    assert(ReadHudState(true) == HudState::Gameplay);
+    Put<float>(base + 0x7370, 0.0F);
 
     // The native hook reads the equipped bank for the current AI party
     // slot, and discards samples from a previous formation or world.

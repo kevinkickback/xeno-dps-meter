@@ -13,6 +13,10 @@ for address in (0x2f4860, 0x2f4c70):
     )
 localized_name = "  c->x[30] = 0x7100607d40ULL; f_710057ec30(c);"
 ENEMY_NAME_EDITS[localized_name] = localized_name + "\n  MonadoDpsEnemyName(c);"
+TRIAL_SHOP_EDITS = {}
+for address, opening in ((0x3d0320, "true"), (0x3d0520, "false")):
+    entry = f"void f_7100{address:06x}(Ctx *__restrict c) {{"
+    TRIAL_SHOP_EDITS[entry] = entry + f"\n  MonadoDpsTrialShop({opening});"
 GUEST_SIGNATURES = {
     # The two native target-name callers and the renderer's localized-text lookup.
     0x2f4848: '9230fa97e1230079e1230091e00700f9e00314aa0da7fc97',
@@ -72,6 +76,24 @@ GUEST_SIGNATURES = {
     0x5b9220: '602100b0006c1a91',
     0x5b3cc0: 'c02100d000003d91',
     0x5b8710: '202200b000883591',
+    # Active loading sequences and the TrialShop constructor and destructor.
+    0x5b2f40: 'c02100b000a42b91c0035fd6',
+    0x5be6e0: 'c02100f000782b91c0035fd6',
+    0x5c80d0: 'c021009000043291c0035fd6',
+    0x5c8110: 'c021009000403291c0035fd6',
+    # Transition controller's loading indicator and the fullscreen fade accessor.
+    0x61c9c0: '080040f9080140f9083d43f900011f91c0035fd6',
+    0xe9e30: 'ff0b00b908410091e80300f901f6019468e247b908011a32',
+    0xe9df8: 'e00314aa39f6019468e247b969924e790875181268e207b9',
+    0x32746c: 'c13600d021b830913b7f0b94617a40f9',
+    0x327fb4: '618240f9a063009169bd1194413600f0217c0691a06300914dbe1194',
+    0x58dfbc: '0834009008a12c91000140f9ae71f1970820201ee0179f1a',
+    0x61cca0: '297142f9290180b9089948f9007969f8c0035fd6',
+    0x1ea698: '7ec91094082040f9fd7b41a9007140bd',
+    # Time Trial trade menu object lifetime.
+    0x3d0320: '7f2303d5fd7bbca9f70b00f9f65702a9',
+    0x3d04e8: '880a40f982310090426829916002158b010540f99989f197',
+    0x3d0520: '7f2303d5ffc300d1fd7b01a9f44f02a9',
     # GetNpadState and the game's next instruction for each supported pad style.
     0x97aa28: 'e0030091a11300d1485f0194e2030091e00313aa',
     0x97aa94: 'a11300d1b8c20eb9315f0194e2030091e00313aa',
