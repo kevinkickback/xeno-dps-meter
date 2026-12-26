@@ -289,6 +289,24 @@ int main() {
     assert(ReadHudState(true) == HudState::Gameplay);
     assert(Snapshot().actors[0].damage == 50);
 
+    // The loading panel can outlive the active loading sequence.
+    const auto transitionFlags = base + 0x1000 + 0x7c0 + 0x7e0;
+    Put<uint32_t>(transitionFlags, 1u << 6);
+    assert(ReadHudState(false) == HudState::Waiting);
+    Put<uint32_t>(transitionFlags, 1u << 7);
+    assert(ReadHudState(true) == HudState::Gameplay);
+    Put<uint32_t>(transitionFlags, 0);
+
+    Put<uint64_t>(0x7100bd34e0ULL, base + 0xb10);
+    Put<int32_t>(base + 0xb10, 6);
+    Put(base + 0x2300 + 48, base + 0x7200);
+    Put(base + 0x7240, base + 0x7300);
+    Put<float>(base + 0x7370, 1.0F);
+    assert(ReadHudState(false) == HudState::Waiting);
+    Put<float>(base + 0x7370, 0.5F);
+    assert(ReadHudState(true) == HudState::Gameplay);
+    Put<float>(base + 0x7370, 0.0F);
+
     // The native hook reads the equipped bank for the current AI party
     // slot, and discards samples from a previous formation or world.
     constexpr uint64_t formationAddress = base + 0x9000;

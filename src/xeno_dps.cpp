@@ -457,6 +457,20 @@ enum class HudState { Waiting, Gameplay, Menu, Event };
 
 std::atomic<unsigned> trialShops{0};
 
+bool NativeLoadingIndicator(uint64_t world) {
+    // The world transition controller at +0x7c0 sets bit 6 of +0x7e0
+    // when it starts loading_mc. The separate save indicator uses bit 7.
+    return (Guest<uint32_t>(world + 0x7c0 + 0x7e0) & (1u << 6)) != 0;
+}
+
+bool FullscreenFade(uint64_t world) {
+    // Follow the same module and opacity reads as the game's isFadeTransparent.
+    const auto menu = WorldModule(world, 0x7100BD34E0ULL);
+    const auto fade = Guest<uint64_t>(menu + 0x40);
+    const auto opacity = Guest<float>(fade + 0x70);
+    return opacity >= 0.95F && opacity <= 1.0F;
+}
+
 HudState ScreenSequence(uint64_t world) {
     // Follow the live sequence lists used by 5B4890/5C2080. Compare their
     // native name getters without executing guest code on the overlay thread.
@@ -502,6 +516,8 @@ HudState ReadHudState(bool hideDuringEvents, const char** detail = nullptr) {
     const auto damageWorld = lastDamageWorld.load(std::memory_order_relaxed);
     const auto world = currentWorld ? currentWorld : damageWorld;
     if (!world) return report(HudState::Waiting, "no-world");
+    if (NativeLoadingIndicator(world)) return report(HudState::Waiting, "loading-indicator");
+    if (FullscreenFade(world)) return report(HudState::Waiting, "fullscreen-fade");
     const auto flags = Guest<uint64_t>(world + 0x210);
     // The field HUD and BGM both test FullscreenMenu at bit 35.
     constexpr uint64_t fullscreenMenu = 1ULL << 35;
