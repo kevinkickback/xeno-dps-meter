@@ -47,9 +47,8 @@ jobs:
             --title "Xeno Combat Tools $GITHUB_REF_NAME" --notes-file - <<'EOF'
           Xeno Combat Tools supports Monado Next 0.1.7 and XC1DE NS2 Recomp 0.0.4 on Windows with Xenoblade Chronicles: Definitive Edition – Nintendo Switch 2 Edition 2.0.0.
 
-          - Combo Arts Cooldowns shows companion Break, Topple, and Daze readiness, including duplicate-Art counts, setup requirements, and chance-based effects.
-          - The DPS header follows the selected enemy during combat and keeps its name in the last-fight summary.
-          - The updated panel defaults to the bottom-left corner. Upgrades keep existing saved positions.
+          - The DPS meter and Combo Arts Cooldowns hide during loading screens and in the Time Trial trade menu.
+          - Downed party members keep their damage stats while the fight continues. Damage after revival adds to the same row.
 
           Download the Xeno Combat Tools ZIP below, extract it, and run **Install Xeno Combat Tools.cmd**.
           Select your recomp and game folder, then use your usual launcher. On Monado Next, the two display toggles are under **F1 → Cheats → Xeno Combat Tools**.
