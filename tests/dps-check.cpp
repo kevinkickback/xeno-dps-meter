@@ -205,17 +205,27 @@ int main() {
     result = Snapshot();
     assert(result.active && result.actorCount == 2 && result.actors[0].damage == 150);
 
-    // The same party member can resume dealing damage from a new actor instance.
+    // A revived member's first hit can arrive before the new actor resolves.
     const auto revived = base + 0x1b00;
     Put<uint32_t>(revived + 0x30, 2);
     Put<uint16_t>(revived + 0xac, 5);
-    Put(base + 0x2600 + 48, revived);
     Put<uint32_t>(frame - 0x50, 0x303);
     Put(frame - 0x80, revived);
+    Put<uint32_t>(base + 0x2600 + 56, 0);
+    context.v[0].s32[0] = 125;
     MonadoDpsDamage(&context, false);
-    assert(Snapshot().actorCount == 2 && Snapshot().actors[0].damage == 200);
+    result = Snapshot();
+    assert(result.actorCount == 3 && result.actors[2].character == 0 && result.actors[2].damage == 125);
+
+    Put(base + 0x2600 + 48, revived);
+    Put<uint32_t>(base + 0x2600 + 56, 3);
+    context.v[0].s32[0] = 50;
+    MonadoDpsDamage(&context, false);
+    result = Snapshot();
+    assert(result.actorCount == 2 && result.actors[0].character == 5 && result.actors[0].damage == 325);
+    assert(result.actors[0].highestHit == 125 && result.actors[0].hits == 4 && result.actors[0].criticalHits == 3);
     MonadoDpsEncounter(&encounter, false);
-    assert(!Snapshot().active && Snapshot().actors[0].damage == 200);
+    assert(!Snapshot().active && Snapshot().actors[0].damage == 325);
 
     // Damage-only encounters still time out when the engage event is missed.
     MonadoDpsDamage(&context, false);

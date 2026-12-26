@@ -1555,9 +1555,23 @@ void MonadoDpsDamage(Ctx* context, bool direct) {
     const auto end = meter.actors.begin() + meter.actorCount;
     auto found = std::find_if(meter.actors.begin(), end, [actor](const Actor& a) { return a.identity == actor; });
     const auto character = found != end && found->character ? found->character : CharacterRow(context, direct);
-    if (found == end && character) {
-        // An actor can be recreated during a fight. Keep the character's accumulated stats.
-        found = std::find_if(meter.actors.begin(), end, [character](const Actor& a) { return a.character == character; });
+    if (character && (found == end || !found->character)) {
+        auto known = std::find_if(meter.actors.begin(), end, [character](const Actor& a) { return a.character == character; });
+        if (known != end) {
+            // The recreated actor may have dealt damage before its character resolved.
+            if (found != end) {
+                known->damage += found->damage;
+                known->highestHit = (std::max)(known->highestHit, found->highestHit);
+                known->hits += found->hits;
+                known->criticalHits += found->criticalHits;
+                const auto last = meter.actors.begin() + --meter.actorCount;
+                if (found != last) {
+                    *found = *last;
+                    if (known == last) known = found;
+                }
+            }
+            found = known;
+        }
     }
     if (found == end && meter.actorCount < MaxActors) {
         ++meter.actorCount;
