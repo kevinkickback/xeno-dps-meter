@@ -70,6 +70,27 @@ int main() {
     assert(artsInput.Update(ArtLeftBumper | ArtRightBumper, 14, palette, 250) == ArtBumpers);
     assert(artsInput.request == -1);
 
+    const auto promptFile = std::filesystem::temp_directory_path() /
+        ("xeno-art-prompts-" + std::to_string(GetCurrentProcessId()) + ".ini");
+    std::ofstream(promptFile) << "[prompts]\nstyle=xbox\n";
+    assert((LoadArtHintSettings(promptFile.c_str()).labels == std::array<std::wstring, 4>{L"X", L"Y", L"A", L"B"}));
+    std::ofstream(promptFile) << "[prompts]\nstyle=switch\n";
+    assert((LoadArtHintSettings(promptFile.c_str()).labels == std::array<std::wstring, 4>{L"Y", L"X", L"B", L"A"}));
+    std::ofstream(promptFile) << "[prompts]\nstyle=xbox\n[pad]\nlabel_abxy=1\n[padmap]\nwest=a\nsouth=x\n";
+    assert((LoadArtHintSettings(promptFile.c_str()).labels == std::array<std::wstring, 4>{L"Y", L"A", L"B", L"X"}));
+    std::filesystem::remove(promptFile);
+
+    // The eight prompts share the screenshot's slot centers and skip the Talent Art.
+    constexpr int leftCenters[]{736, 864, 992, 1120};
+    constexpr int rightCenters[]{1440, 1568, 1696, 1824};
+    for (int i = 0; i < 4; ++i) {
+        const auto l = ArtBadgeRect({0, 0, 2560, 1440}, ArtLeftBumper, i, true);
+        const auto r = ArtBadgeRect({0, 0, 2560, 1440}, ArtRightBumper, i, true);
+        const auto wide = ArtBadgeRect({0, 0, 3440, 1440}, ArtRightBumper, i, true);
+        assert((l.left + l.right) / 2 == leftCenters[i] && (r.left + r.right) / 2 == rightCenters[i]);
+        assert((l.top + l.bottom) / 2 == 1136 && wide.left - r.left == 440);
+    }
+
     const RECT view{0, 0, 2560, 1440};
     const int height = PanelHeight(3, false, false);
     const POINT place = PanelOffset({DefaultX, DefaultY}, view, height);

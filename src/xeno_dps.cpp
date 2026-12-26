@@ -1243,6 +1243,83 @@ LRESULT CALLBACK HudProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) 
     return 0;
 }
 
+enum class ArtPromptStyle { Switch, Xbox, PlayStation };
+
+ArtPromptStyle ControllerPromptStyle(std::wstring style) {
+    if (_wcsicmp(style.c_str(), L"xbox") == 0) return ArtPromptStyle::Xbox;
+    for (const auto name : {L"playstation", L"ps", L"ps4", L"ps5", L"dualsense"}) {
+        if (_wcsicmp(style.c_str(), name) == 0) return ArtPromptStyle::PlayStation;
+    }
+    return ArtPromptStyle::Switch;
+}
+
+struct ArtHintSettings {
+    ArtPromptStyle style = ArtPromptStyle::Switch;
+    std::array<std::wstring, 4> labels;
+    bool keepAspect = true;
+};
+
+ArtHintSettings LoadArtHintSettings(const wchar_t* ini) {
+    const auto read = [ini](const wchar_t* section, const wchar_t* key, const wchar_t* fallback) {
+        wchar_t value[48]{};
+        GetPrivateProfileStringW(section, key, fallback, value, std::size(value), ini);
+        return std::wstring(value);
+    };
+    auto style = read(L"prompts", L"style", L"auto");
+    if (_wcsicmp(style.c_str(), L"auto") == 0) {
+        auto device = Environment(L"NXRT_MONADO_PROMPT_DEVICE");
+        if (device.empty()) device = L"monado-data/prompt-device.txt";
+        std::wifstream input{std::filesystem::path(device)};
+        if (!(input >> style)) style = Environment(L"RECOMPLAUNCHER_PAD");
+    }
+    ArtHintSettings settings;
+    settings.style = ControllerPromptStyle(style);
+    settings.keepAspect = GetPrivateProfileIntW(L"display", L"keep_aspect", 1, ini) != 0;
+    constexpr const wchar_t* keys[]{L"south", L"east", L"west", L"north",
+        L"left_shoulder", L"right_shoulder", L"left_trigger", L"right_trigger",
+        L"start", L"back", L"left_stick", L"right_stick", L"dpad_up", L"dpad_down", L"dpad_left", L"dpad_right"};
+    constexpr const wchar_t* labels[][std::size(keys)]{
+        {L"B", L"A", L"Y", L"X", L"L", L"R", L"ZL", L"ZR", L"+", L"−", L"L3", L"R3", L"↑", L"↓", L"←", L"→"},
+        {L"A", L"B", L"X", L"Y", L"LB", L"RB", L"LT", L"RT", L"≡", L"▢", L"LS", L"RS", L"↑", L"↓", L"←", L"→"},
+        {L"×", L"○", L"□", L"△", L"L1", L"R1", L"L2", L"R2", L"≡", L"▢", L"L3", L"R3", L"↑", L"↓", L"←", L"→"}};
+    constexpr const wchar_t* defaults[]{L"b", L"a", L"y", L"x", L"l", L"r", L"zl", L"zr",
+        L"plus", L"minus", L"lstick", L"rstick", L"up", L"down", L"left", L"right"};
+    constexpr const wchar_t* mappedFaces[]{L"a", L"b", L"x", L"y"};
+    const auto labelSetting = read(L"pad", L"label_abxy", L"0");
+    const bool usePrintedLabels = labelSetting == L"1" || _wcsicmp(labelSetting.c_str(), L"true") == 0 ||
+        _wcsicmp(labelSetting.c_str(), L"yes") == 0 || _wcsicmp(labelSetting.c_str(), L"on") == 0;
+    constexpr const wchar_t* actions[]{L"y", L"x", L"b", L"a"};
+    std::array<std::wstring, std::size(keys)> outputs;
+    for (size_t i = 0; i < outputs.size(); ++i) outputs[i] = read(L"padmap", keys[i], L"default");
+    for (const bool preferStock : {false, true}) {
+        for (size_t i = 0; i < outputs.size(); ++i) {
+            const bool stock = _wcsicmp(outputs[i].c_str(), L"default") == 0;
+            if (stock != preferStock) continue;
+            const auto output = stock ? (usePrintedLabels && i < 4 ? mappedFaces[i] : defaults[i]) : outputs[i].c_str();
+            for (size_t slot = 0; slot < settings.labels.size(); ++slot) {
+                if (settings.labels[slot].empty() && _wcsicmp(output, actions[slot]) == 0)
+                    settings.labels[slot] = labels[static_cast<int>(settings.style)][i];
+            }
+        }
+    }
+    return settings;
+}
+
+RECT ArtBadgeRect(RECT client, uint64_t bank, int index, bool keepAspect) {
+    const LONG width = client.right - client.left;
+    const LONG height = client.bottom - client.top;
+    const LONG frameWidth = keepAspect ? (std::min<LONG>)(width, MulDiv(height, 16, 9)) : width;
+    const LONG frameHeight = keepAspect ? (std::min<LONG>)(height, MulDiv(width, 9, 16)) : height;
+    // Regular palette in 1280×720 HUD coordinates. The wider gap beside
+    // the Talent Art is 80 units, then the regular Arts are 64 units apart.
+    const int offset = bank == ArtLeftBumper ? -272 + 64 * index : 80 + 64 * index;
+    const LONG centerX = client.left + width / 2 + MulDiv(offset, frameWidth, 1280);
+    const LONG centerY = client.top + (height - frameHeight) / 2 + MulDiv(568, frameHeight, 720);
+    const LONG diameter = (std::max)(18, MulDiv(19, frameHeight, 720));
+    return {centerX - diameter / 2, centerY - diameter / 2,
+        centerX - diameter / 2 + diameter, centerY - diameter / 2 + diameter};
+}
+
 LRESULT CALLBACK ArtHintProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == WM_NCHITTEST) return HTTRANSPARENT;
     if (message != WM_PAINT) return DefWindowProcW(hwnd, message, wParam, lParam);
@@ -1250,18 +1327,37 @@ LRESULT CALLBACK ArtHintProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPar
     const auto dc = BeginPaint(hwnd, &paint);
     RECT area{};
     GetClientRect(hwnd, &area);
-    const auto background = CreateSolidBrush(RGB(35, 29, 24));
+    const auto background = CreateSolidBrush(RGB(255, 0, 255));
     FillRect(dc, &area, background);
     DeleteObject(background);
+    const auto disk = CreateSolidBrush(RGB(32, 28, 24));
+    const auto outline = CreatePen(PS_SOLID, 1, RGB(194, 182, 164));
+    const auto oldBrush = SelectObject(dc, disk);
+    const auto oldPen = SelectObject(dc, outline);
+    Ellipse(dc, 0, 0, area.right, area.bottom);
+    SelectObject(dc, oldBrush);
+    SelectObject(dc, oldPen);
+    DeleteObject(disk);
+    DeleteObject(outline);
     SetBkMode(dc, TRANSPARENT);
-    const auto font = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
-    constexpr std::array labels{L"Y", L"X", L"B", L"A"};
-    for (int i = 0; i < 4; ++i) {
-        const auto width = area.right / 4;
-        DrawTextLine(dc, labels[i], {i * width, 0, (i + 1) * width, area.bottom},
-            DT_CENTER, RGB(255, 243, 218));
+    const auto glyphFont = CreateFontW(-MulDiv(area.bottom, 5, 8), 0, 0, 0, FW_BOLD,
+        FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI Symbol");
+    const auto font = SelectObject(dc, glyphFont);
+    wchar_t label[12]{};
+    GetWindowTextW(hwnd, label, std::size(label));
+    auto color = RGB(255, 243, 218);
+    if (GetWindowLongPtrW(hwnd, GWLP_USERDATA) == static_cast<LONG_PTR>(ArtPromptStyle::Xbox) && !label[1]) {
+        switch (label[0]) {
+        case L'A': color = RGB(137, 219, 111); break;
+        case L'B': color = RGB(255, 128, 129); break;
+        case L'X': color = RGB(125, 187, 255); break;
+        case L'Y': color = RGB(255, 219, 115); break;
+        }
     }
+    DrawTextLine(dc, label, area, DT_CENTER, color);
     SelectObject(dc, font);
+    DeleteObject(glyphFont);
     EndPaint(hwnd, &paint);
     return 0;
 }
@@ -1281,24 +1377,31 @@ uint64_t ArtHintBank(ULONGLONG now) {
     return bank;
 }
 
-void UpdateArtHint(HWND& hint, HWND owner, HINSTANCE instance, uint64_t bank) {
-    if (!bank) {
-        if (IsWindow(hint) && IsWindowVisible(hint)) ShowWindow(hint, SW_HIDE);
-        return;
-    }
-    if (!IsWindow(hint))
-        hint = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-            L"XenoCombatArtHint", L"Art shortcuts", WS_POPUP, 0, 0, 0, 0, owner, nullptr, instance, nullptr);
-    if (!hint) return;
-    SetLayeredWindowAttributes(hint, 0, 235, LWA_ALPHA);
+void UpdateArtHints(std::array<HWND, 4>& hints, HWND owner, HINSTANCE instance, uint64_t bank,
+                    const ArtHintSettings& settings) {
     RECT area{};
-    if (!GetClientRect(owner, &area)) return;
-    const auto cell = (std::max)(26L, area.bottom / 20);
-    POINT location{area.right / 2 + (bank == ArtLeftBumper ? -9 * cell / 2 : cell / 2),
-                   area.bottom - (std::max)(95L, area.bottom / 4)};
-    ClientToScreen(owner, &location);
-    SetWindowPos(hint, HWND_TOP, location.x, location.y, cell * 4, (std::max)(22L, cell / 2),
-        SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    POINT origin{};
+    const bool show = bank && GetClientRect(owner, &area) && ClientToScreen(owner, &origin);
+    for (size_t i = 0; i < hints.size(); ++i) {
+        auto& hint = hints[i];
+        if (!show || settings.labels[i].empty()) {
+            if (IsWindowVisible(hint)) ShowWindow(hint, SW_HIDE);
+            continue;
+        }
+        if (!IsWindow(hint)) {
+            hint = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                L"XenoCombatArtHint", settings.labels[i].c_str(), WS_POPUP, 0, 0, 0, 0, owner, nullptr, instance, nullptr);
+            if (!hint) continue;
+            SetWindowLongPtrW(hint, GWLP_USERDATA, static_cast<LONG_PTR>(settings.style));
+            SetLayeredWindowAttributes(hint, RGB(255, 0, 255), 255, LWA_COLORKEY);
+        }
+        auto position = ArtBadgeRect(area, bank, static_cast<int>(i), settings.keepAspect);
+        OffsetRect(&position, origin.x, origin.y);
+        RECT current{};
+        if (!IsWindowVisible(hint) || !GetWindowRect(hint, &current) || !EqualRect(&current, &position))
+            SetWindowPos(hint, HWND_TOP, position.left, position.top, position.right - position.left,
+                position.bottom - position.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
 }
 
 DWORD WINAPI HudThread(void*) {
@@ -1323,7 +1426,10 @@ DWORD WINAPI HudThread(void*) {
     panelPosition.x = static_cast<LONG>(GetPrivateProfileIntW(L"Overlay", L"X", DefaultX, settingsFile));
     panelPosition.y = static_cast<LONG>(GetPrivateProfileIntW(L"Overlay", L"Y", DefaultY, settingsFile));
     HWND hud = nullptr;
-    HWND artHint = nullptr;
+    std::array<HWND, 4> artHints{};
+    wchar_t controlsFile[MAX_PATH]{};
+    GetFullPathNameW(L"controls.ini", std::size(controlsFile), controlsFile, nullptr);
+    const auto artHintSettings = artShortcutsEnabled ? LoadArtHintSettings(controlsFile) : ArtHintSettings{};
     bool enabled = true;
     bool heldToggle = false;
     bool heldMove = false;
@@ -1391,13 +1497,15 @@ DWORD WINAPI HudThread(void*) {
                 arrowsActive = false;
             }
             if (hud && IsWindowVisible(hud)) ShowWindow(hud, SW_HIDE);
-            if (artShortcutsEnabled) UpdateArtHint(artHint, nullptr, instance, 0);
+            if (artShortcutsEnabled) UpdateArtHints(artHints, nullptr, instance, 0, artHintSettings);
             Sleep(50);
             continue;
         }
         if (!IsWindow(gameWindow) || !IsWindowVisible(gameWindow) || !IsWindow(hud)) {
-            if (IsWindow(artHint)) DestroyWindow(artHint);
-            artHint = nullptr;
+            for (auto& hint : artHints) {
+                if (IsWindow(hint)) DestroyWindow(hint);
+                hint = nullptr;
+            }
             if (IsWindow(hud)) DestroyWindow(hud);
             hud = nullptr;
             gameWindow = nullptr;
@@ -1445,7 +1553,7 @@ DWORD WINAPI HudThread(void*) {
         const bool keyboardMoveRequested = inForegroundField && moveRequested;
         const auto controllerInput = TakeControllerInput(inForegroundField, keyboardMoveRequested || keyboardToggle, now);
         if (artShortcutsEnabled)
-            UpdateArtHint(artHint, gameWindow, instance, inForegroundField ? ArtHintBank(now) : 0);
+            UpdateArtHints(artHints, gameWindow, instance, inForegroundField ? ArtHintBank(now) : 0, artHintSettings);
         if (keyboardToggle || controllerInput.toggleVisibility) enabled = !enabled;
         if (!inForegroundField || !enabled) keyboardMove = false;
         if (keyboardMoveRequested) {
