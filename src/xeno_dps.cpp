@@ -16,6 +16,10 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <vector>
+#define BCDEC_STATIC
+#define BCDEC_IMPLEMENTATION
+#include "third_party/bcdec/bcdec.h"
 
 namespace {
 constexpr unsigned MaxActors = 8;
@@ -1257,6 +1261,7 @@ struct ArtHintSettings {
     ArtPromptStyle style = ArtPromptStyle::Switch;
     std::array<std::wstring, 4> labels;
     bool keepAspect = true;
+    bool printedLabels = false;
 };
 
 ArtHintSettings LoadArtHintSettings(const wchar_t* ini) {
@@ -1286,7 +1291,7 @@ ArtHintSettings LoadArtHintSettings(const wchar_t* ini) {
         L"plus", L"minus", L"lstick", L"rstick", L"up", L"down", L"left", L"right"};
     constexpr const wchar_t* mappedFaces[]{L"a", L"b", L"x", L"y"};
     const auto labelSetting = read(L"pad", L"label_abxy", L"0");
-    const bool usePrintedLabels = labelSetting == L"1" || _wcsicmp(labelSetting.c_str(), L"true") == 0 ||
+    settings.printedLabels = labelSetting == L"1" || _wcsicmp(labelSetting.c_str(), L"true") == 0 ||
         _wcsicmp(labelSetting.c_str(), L"yes") == 0 || _wcsicmp(labelSetting.c_str(), L"on") == 0;
     constexpr const wchar_t* actions[]{L"y", L"x", L"b", L"a"};
     std::array<std::wstring, std::size(keys)> outputs;
@@ -1295,7 +1300,7 @@ ArtHintSettings LoadArtHintSettings(const wchar_t* ini) {
         for (size_t i = 0; i < outputs.size(); ++i) {
             const bool stock = _wcsicmp(outputs[i].c_str(), L"default") == 0;
             if (stock != preferStock) continue;
-            const auto output = stock ? (usePrintedLabels && i < 4 ? mappedFaces[i] : defaults[i]) : outputs[i].c_str();
+            const auto output = stock ? (settings.printedLabels && i < 4 ? mappedFaces[i] : defaults[i]) : outputs[i].c_str();
             for (size_t slot = 0; slot < settings.labels.size(); ++slot) {
                 if (settings.labels[slot].empty() && _wcsicmp(output, actions[slot]) == 0)
                     settings.labels[slot] = labels[static_cast<int>(settings.style)][i];
@@ -1303,6 +1308,124 @@ ArtHintSettings LoadArtHintSettings(const wchar_t* ini) {
         }
     }
     return settings;
+}
+
+struct ArtGlyph {
+    int side = 0;
+    std::vector<uint32_t> pixels;
+};
+
+using ArtGlyphs = std::array<ArtGlyph, 4>;
+
+uint32_t PremultipliedGlyphPixel(const uint8_t* rgba) {
+    const uint32_t alpha = rgba[3];
+    return (alpha << 24) | ((rgba[0] * alpha / 255) << 16) |
+        ((rgba[1] * alpha / 255) << 8) | (rgba[2] * alpha / 255);
+}
+
+ArtGlyphs ReadArtAtlas(const std::filesystem::path& path, const std::array<int, 4>& cells) {
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (!input || input.tellg() < 4096 || input.tellg() > 4 * 1024 * 1024) return {};
+    std::vector<uint8_t> bytes(static_cast<size_t>(input.tellg()));
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) return {};
+    const auto footer = bytes.data() + bytes.size() - 40;
+    if (std::string_view(reinterpret_cast<const char*>(bytes.data()), 4) != "LAHD" ||
+        std::string_view(reinterpret_cast<const char*>(footer + 36), 4) != "LBIM" ||
+        LittleEndian(footer + 24, 4) != 77) return {};
+    const auto width = static_cast<int>(LittleEndian(footer + 8, 4));
+    const auto height = static_cast<int>(LittleEndian(footer + 12, 4));
+    if ((width != 384 && width != 512 && width != 768) || height != width / 2) return {};
+    const auto table = LittleEndian(bytes.data() + 36, 4);
+    if (table + 8 >= bytes.size() || LittleEndian(bytes.data() + table + 4, 4) != 1) return {};
+    const auto entry = table + LittleEndian(bytes.data() + table, 4);
+    if (entry + 12 >= bytes.size()) return {};
+    const auto start = table + LittleEndian(bytes.data() + entry + 4, 4);
+    if (start >= bytes.size() - 40) return {};
+
+    const int side = width / 8;
+    const int blocks = side / 4;
+    const int stride = (width + 15) / 16;
+    int gobHeight = 1;
+    while (gobHeight < 8 && height / 4 > 8 * gobHeight) gobHeight *= 2;
+    ArtGlyphs glyphs;
+    for (size_t i = 0; i < glyphs.size(); ++i) {
+        if (cells[i] < 0) continue;
+        auto& image = glyphs[i];
+        image.side = side;
+        image.pixels.resize(side * side);
+        for (int y = 0; y < blocks; ++y) {
+            for (int x = 0; x < blocks; ++x) {
+                const int xb = (cells[i] * blocks + x) * 16;
+                const int gob = (y / (8 * gobHeight)) * stride * gobHeight +
+                    (xb / 64) * gobHeight + (y % (8 * gobHeight)) / 8;
+                const auto at = start + gob * 512 + (xb % 64 / 32) * 256 + (y % 8 / 2) * 64 +
+                    (xb % 32 / 16) * 32 + (y % 2) * 16;
+                if (at + 16 > bytes.size() - 40) return {};
+                alignas(uint64_t) std::array<uint8_t, 16> block{};
+                std::copy_n(bytes.data() + at, 16, block.data());
+                std::array<uint8_t, 64> rgba{};
+                bcdec_bc7(block.data(), rgba.data(), 16);
+                for (int row = 0; row < 4; ++row)
+                    for (int column = 0; column < 4; ++column)
+                        image.pixels[(y * 4 + row) * side + x * 4 + column] =
+                            PremultipliedGlyphPixel(rgba.data() + (row * 4 + column) * 4);
+            }
+        }
+    }
+    return glyphs;
+}
+
+bool HasArtGlyphs(const ArtGlyphs& glyphs) {
+    return std::any_of(glyphs.begin(), glyphs.end(), [](const ArtGlyph& glyph) { return glyph.side > 0; });
+}
+
+ArtGlyphs LoadArtGlyphs(const ArtHintSettings& settings) {
+    constexpr std::array logicalCells{5, 4, 7, 6}; // Game atlas order is X, Y, A, B.
+    if (xc1dePort) {
+        if (settings.style == ArtPromptStyle::PlayStation) {
+            constexpr int side = 96;
+            constexpr size_t size = side * side * 4;
+            std::ifstream file(std::filesystem::path(L"app/engine/xeno_dps_prompt_ps.rgba"), std::ios::binary | std::ios::ate);
+            if (!file || file.tellg() != 4 * size) return {};
+            constexpr std::wstring_view shapes = L"△□○×"; // Runtime shape enum, from its HUD painter.
+            ArtGlyphs glyphs;
+            std::vector<uint8_t> tile(size);
+            for (size_t i = 0; i < glyphs.size(); ++i) {
+                if (settings.labels[i].size() != 1) continue;
+                const auto shape = shapes.find(settings.labels[i][0]);
+                if (shape == shapes.npos) continue;
+                file.seekg(shape * size);
+                if (!file.read(reinterpret_cast<char*>(tile.data()), tile.size())) return {};
+                glyphs[i].side = side;
+                glyphs[i].pixels.resize(side * side);
+                for (size_t j = 0; j < glyphs[i].pixels.size(); ++j)
+                    glyphs[i].pixels[j] = PremultipliedGlyphPixel(tile.data() + j * 4);
+            }
+            return glyphs;
+        }
+        // XC1DE's Xbox patch reorders original face cells. Look up the
+        // physical label so padmap and printed ABXY use the matching artwork.
+        constexpr std::wstring_view letters = L"XYAB";
+        std::array<int, 4> cells{};
+        cells.fill(-1);
+        for (size_t i = 0; i < cells.size(); ++i) {
+            if (settings.labels[i].size() != 1) continue;
+            const auto letter = letters.find(settings.labels[i][0]);
+            if (letter != letters.npos) cells[i] = static_cast<int>(letter) + 4;
+        }
+        auto glyphs = ReadArtAtlas(L"app/engine/xeno_dps_prompt_hud.wilay", cells);
+        if (HasArtGlyphs(glyphs)) return glyphs;
+        return ReadArtAtlas(L"romfs/menu/image/icon_button.wilay", cells);
+    }
+    constexpr auto atlas = L"menu/image/icon_button.wilay";
+    const auto overrides = Environment(L"NXRT_MONADO_BASE_OVERRIDES");
+    if (!overrides.empty()) {
+        auto glyphs = ReadArtAtlas(std::filesystem::path(overrides) / atlas, logicalCells);
+        if (HasArtGlyphs(glyphs)) return glyphs;
+    }
+    return settings.style == ArtPromptStyle::Switch ? ReadArtAtlas(std::filesystem::path(L"romfs") / atlas, logicalCells)
+                                                   : ArtGlyphs{};
 }
 
 RECT ArtBadgeRect(RECT client, uint64_t bank, int index, bool keepAspect) {
@@ -1377,14 +1500,47 @@ uint64_t ArtHintBank(ULONGLONG now) {
     return bank;
 }
 
+bool PaintArtGlyph(HWND hint, const RECT& position, const ArtGlyph& glyph) {
+    const int side = position.right - position.left;
+    const auto dc = CreateCompatibleDC(nullptr);
+    if (!dc) return false;
+    BITMAPINFO surface{};
+    surface.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    surface.bmiHeader.biWidth = side;
+    surface.bmiHeader.biHeight = -side;
+    surface.bmiHeader.biPlanes = 1;
+    surface.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    const auto dib = CreateDIBSection(dc, &surface, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!dib) {
+        DeleteDC(dc);
+        return false;
+    }
+    auto* pixels = static_cast<uint32_t*>(bits);
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x)
+            pixels[y * side + x] = glyph.pixels[(y * glyph.side / side) * glyph.side + x * glyph.side / side];
+    const auto old = SelectObject(dc, dib);
+    POINT destination{position.left, position.top};
+    SIZE extent{side, side};
+    POINT source{};
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    const bool painted = UpdateLayeredWindow(hint, nullptr, &destination, &extent, dc, &source, 0, &blend, ULW_ALPHA);
+    SelectObject(dc, old);
+    DeleteObject(dib);
+    DeleteDC(dc);
+    return painted;
+}
+
 void UpdateArtHints(std::array<HWND, 4>& hints, HWND owner, HINSTANCE instance, uint64_t bank,
-                    const ArtHintSettings& settings) {
+                    const ArtHintSettings& settings, const ArtGlyphs& glyphs) {
     RECT area{};
     POINT origin{};
     const bool show = bank && GetClientRect(owner, &area) && ClientToScreen(owner, &origin);
     for (size_t i = 0; i < hints.size(); ++i) {
         auto& hint = hints[i];
-        if (!show || settings.labels[i].empty()) {
+        const auto& glyph = glyphs[i];
+        if (!show || (!glyph.side && settings.labels[i].empty())) {
             if (IsWindowVisible(hint)) ShowWindow(hint, SW_HIDE);
             continue;
         }
@@ -1393,14 +1549,18 @@ void UpdateArtHints(std::array<HWND, 4>& hints, HWND owner, HINSTANCE instance, 
                 L"XenoCombatArtHint", settings.labels[i].c_str(), WS_POPUP, 0, 0, 0, 0, owner, nullptr, instance, nullptr);
             if (!hint) continue;
             SetWindowLongPtrW(hint, GWLP_USERDATA, static_cast<LONG_PTR>(settings.style));
-            SetLayeredWindowAttributes(hint, RGB(255, 0, 255), 255, LWA_COLORKEY);
+            if (!glyph.side) SetLayeredWindowAttributes(hint, RGB(255, 0, 255), 255, LWA_COLORKEY);
         }
         auto position = ArtBadgeRect(area, bank, static_cast<int>(i), settings.keepAspect);
         OffsetRect(&position, origin.x, origin.y);
         RECT current{};
-        if (!IsWindowVisible(hint) || !GetWindowRect(hint, &current) || !EqualRect(&current, &position))
+        if (IsWindowVisible(hint) && GetWindowRect(hint, &current) && EqualRect(&current, &position)) continue;
+        if (glyph.side) {
+            if (PaintArtGlyph(hint, position, glyph)) ShowWindow(hint, SW_SHOWNOACTIVATE);
+        } else {
             SetWindowPos(hint, HWND_TOP, position.left, position.top, position.right - position.left,
                 position.bottom - position.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
     }
 }
 
@@ -1430,6 +1590,8 @@ DWORD WINAPI HudThread(void*) {
     wchar_t controlsFile[MAX_PATH]{};
     GetFullPathNameW(L"controls.ini", std::size(controlsFile), controlsFile, nullptr);
     const auto artHintSettings = artShortcutsEnabled ? LoadArtHintSettings(controlsFile) : ArtHintSettings{};
+    const auto artGlyphs = artShortcutsEnabled ? LoadArtGlyphs(artHintSettings) : ArtGlyphs{};
+    if (artShortcutsEnabled) Status("art-prompts", HasArtGlyphs(artGlyphs) ? "game-art" : "text-fallback");
     bool enabled = true;
     bool heldToggle = false;
     bool heldMove = false;
@@ -1497,7 +1659,7 @@ DWORD WINAPI HudThread(void*) {
                 arrowsActive = false;
             }
             if (hud && IsWindowVisible(hud)) ShowWindow(hud, SW_HIDE);
-            if (artShortcutsEnabled) UpdateArtHints(artHints, nullptr, instance, 0, artHintSettings);
+            if (artShortcutsEnabled) UpdateArtHints(artHints, nullptr, instance, 0, artHintSettings, artGlyphs);
             Sleep(50);
             continue;
         }
@@ -1553,7 +1715,8 @@ DWORD WINAPI HudThread(void*) {
         const bool keyboardMoveRequested = inForegroundField && moveRequested;
         const auto controllerInput = TakeControllerInput(inForegroundField, keyboardMoveRequested || keyboardToggle, now);
         if (artShortcutsEnabled)
-            UpdateArtHints(artHints, gameWindow, instance, inForegroundField ? ArtHintBank(now) : 0, artHintSettings);
+            UpdateArtHints(artHints, gameWindow, instance, inForegroundField ? ArtHintBank(now) : 0,
+                artHintSettings, artGlyphs);
         if (keyboardToggle || controllerInput.toggleVisibility) enabled = !enabled;
         if (!inForegroundField || !enabled) keyboardMove = false;
         if (keyboardMoveRequested) {

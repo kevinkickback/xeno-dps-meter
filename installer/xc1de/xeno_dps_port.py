@@ -52,7 +52,7 @@ def digest(path):
 
 
 def fingerprint():
-    return [digest(path) for path in (Path(__file__), SOURCE, SIGNATURES)]
+    return [digest(path) for path in (Path(__file__), SOURCE, SIGNATURES, SOURCE.parent / "third_party/bcdec/bcdec.h")]
 
 
 def verify_runtime(install, packaged_runtime):

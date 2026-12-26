@@ -2,16 +2,85 @@
 """Install the source-level Xeno DPS hook into an existing XC1DE 0.0.4 setup."""
 
 import argparse
+import configparser
+import ctypes
 import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PORT_FILES = ("xeno_dps_port.py", "xeno_dps_signatures.py", "xeno_dps_meter.cpp")
+PORT_FILES = ("xeno_dps_port.py", "xeno_dps_signatures.py", "xeno_dps_meter.cpp",
+              "xeno_dps_prompt_hud.wilay", "xeno_dps_prompt_ps.rgba")
+BCDEC = Path("third_party/bcdec/bcdec.h")
+PROMPT_RUNTIME_HASH = "0602eff77496d3dff20cc02dcf5063bc096dc109c8f4343744d0e6afabee6164"
+
+
+def prepare_prompt_art(install, engine):
+    ini = configparser.ConfigParser(interpolation=None, strict=False)
+    ini.read(install / "nxrt.ini", encoding="utf-8-sig")
+    dlc = install / ini.get("aoc", "dir", fallback="game/dlc") / "0100ff500e34b001/romfs"
+    romfs = install / ini.get("fs", "romfs", fallback="romfs")
+    relative = Path("menu/image/icon_button_hud.wilay")
+    for source in (dlc / relative, romfs / relative):
+        if not source.is_file() or source.stat().st_size > 4 * 1024 * 1024:
+            continue
+        atlas = source.read_bytes()
+        if atlas.startswith(b"xbc1") and len(atlas) >= 48:
+            version, size, packed = struct.unpack_from("<III", atlas, 4)
+            if version != 1 or size > 4 * 1024 * 1024 or packed > len(atlas) - 48:
+                continue
+            payload = zlib.decompressobj()
+            atlas = payload.decompress(atlas[48:48 + packed], size + 1)
+            if len(atlas) != size or not payload.eof:
+                continue
+        if atlas.startswith(b"LAHD") and atlas.endswith(b"LBIM"):
+            replace_bytes(engine / "xeno_dps_prompt_hud.wilay", atlas)
+            break
+    else:
+        (engine / "xeno_dps_prompt_hud.wilay").unlink(missing_ok=True)
+
+    # The packaged XC1DE runtime paints PlayStation prompts into live textures,
+    # so no PlayStation image exists on disk. Use its own glyph renderer offline
+    # for the known DLL only. Output stays in the player's installation.
+    runtime = install / "xc1de_rt.dll"
+    output = engine / "xeno_dps_prompt_ps.rgba"
+    if hashlib.sha256(runtime.read_bytes()).hexdigest() != PROMPT_RUNTIME_HASH:
+        output.unlink(missing_ok=True)
+        return
+
+    class NativeVector(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_void_p) for name in ("begin", "end", "capacity")]
+
+    class NativeArt(ctypes.Structure):
+        _fields_ = [("flags", ctypes.c_uint32), ("shape", ctypes.c_uint32), ("label", ctypes.c_char_p)]
+
+    size = 96
+    with os.add_dll_directory(str(install)):
+        dll = ctypes.WinDLL(str(runtime))
+        render = ctypes.WINFUNCTYPE(ctypes.c_void_p, ctypes.POINTER(NativeVector), ctypes.c_uint32,
+                                    ctypes.POINTER(NativeArt), ctypes.c_int32, ctypes.c_float)(dll._handle + 0x276d0)
+        release = ctypes.WINFUNCTYPE(None, ctypes.c_void_p, ctypes.c_size_t)(dll._handle + 0x97dcf0)
+        images = []
+        for shape in range(4):
+            result = NativeVector()
+            render(ctypes.byref(result), size, ctypes.byref(NativeArt(0, shape, None)), 2, 0.0)
+            try:
+                if not result.begin or not result.end or result.end - result.begin != size * size * 4:
+                    raise ValueError("Unexpected XC1DE PlayStation glyph raster size.")
+                images.append(ctypes.string_at(result.begin, result.end - result.begin))
+            finally:
+                if result.begin:
+                    capacity = result.capacity - result.begin
+                    # The MSVC vector's large allocations retain the raw pointer before its aligned data.
+                    raw = ctypes.c_void_p.from_address(result.begin - 8).value if capacity >= 4096 else result.begin
+                    release(raw, capacity + 39 if capacity >= 4096 else capacity)
+        replace_bytes(output, b"".join(images))
 IMPORT = "sys.path.insert(0, str(Path(__file__).resolve().parent))\nimport xeno_dps_port\n"
 COPY_DLL = """    for dll in cur_paths:
         if not r.dry:
@@ -128,6 +197,12 @@ def deploy(install):
         (ROOT / "src/xeno_dps.cpp", "xeno_dps_meter.cpp"),
     ):
         replace_bytes(engine / target, source.read_bytes())
+    (engine / BCDEC).parent.mkdir(parents=True, exist_ok=True)
+    replace_bytes(engine / BCDEC, (ROOT / "src" / BCDEC).read_bytes())
+    try:
+        prepare_prompt_art(install, engine)
+    except (OSError, ValueError, zlib.error, configparser.Error) as error:
+        print(f"Xeno Combat Tools could not prepare native prompt artwork: {error}")
     replace_bytes(setup, compiled)
     print(f"Xeno Combat Tools rebuild integration installed. Original setup and boot backup: {backup}")
 
@@ -177,6 +252,7 @@ def uninstall(install):
         replace_bytes(setup, stock)
         for name in PORT_FILES:
             (engine / name).unlink(missing_ok=True)
+        (engine / BCDEC).unlink(missing_ok=True)
         marker.unlink(missing_ok=True)
     finally:
         candidate.unlink(missing_ok=True)

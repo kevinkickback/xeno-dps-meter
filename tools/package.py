@@ -23,6 +23,7 @@ FILES = (
     "installer/xc1de/xeno_dps_port.py",
     "src/xeno_dps_signatures.py",
     "src/xeno_dps.cpp",
+    "src/third_party/bcdec/bcdec.h",
 )
 
 

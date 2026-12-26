@@ -32,6 +32,7 @@ With the game closed, add `BumperArts=1` under `[Controls]` in the game's meter 
 
 - Tap **L** or **R** (**LB** or **RB** on Xbox) to cycle targets when you release the button.
 - Hold **L** or **R** to see a separate prompt above each Art on that side. Press the displayed button to use the corresponding Art. Prompts use the controller style and button mappings from the recomp's `controls.ini` at launch.
+- The prompts use local game artwork and fall back to text if that artwork is unavailable. Set an explicit controller style in XC1DE NS2 Recomp if its automatic device selection differs from the overlay.
 - Use the normal palette controls for the Talent Art. The shortcuts give priority to **ZL**, **ZR**, and the D-pad, and are limited to the regular combat palette.
 - Set `BumperArts=0` with the game closed to restore stock bumper behavior.
 
@@ -44,6 +45,8 @@ The meter defaults to the bottom-left corner and remembers where you move it. It
 - If the meter is missing, press **F8** during gameplay to clear a temporary hide. On Monado Next, confirm **Xeno Combat Tools** is checked under **Mods & cheats → Installed packages** in the active profile.
 - XC1DE NS2 Recomp keeps the meter linked when its setup rebuilds the game. Reinstall the updated meter if a Monado Next rebuild restores its stock executable. [XC1DE guide](xc1de.md) · [Monado Next guide](monado-next.md)
 - Each release includes a SHA-256 checksum and GitHub build provenance. To verify the ZIP with GitHub CLI, run `gh attestation verify <downloaded-zip> --repo kevinkickback/xeno-dps-meter`.
+
+Local prompt textures are decoded with [bcdec](https://github.com/iOrange/bcdec) by Sergii Kudlai, available under the MIT license in the bundled header.
 
 ## 📄 License
 
