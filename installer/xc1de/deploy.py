@@ -200,8 +200,11 @@ def deploy(install):
     (engine / BCDEC).parent.mkdir(parents=True, exist_ok=True)
     replace_bytes(engine / BCDEC, (ROOT / "src" / BCDEC).read_bytes())
     try:
-        prepare_prompt_art(install, engine)
-    except (OSError, ValueError, zlib.error, configparser.Error) as error:
+        # The glyph renderer's DLL dependencies must be unloaded before setup
+        # refreshes the media DLLs alongside the rebuilt executable.
+        subprocess.run([sys.executable, "-B", str(Path(__file__).resolve()),
+                        "--install", str(install), "--prepare-prompt-art-only"], check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
         print(f"Xeno Combat Tools could not prepare native prompt artwork: {error}")
     replace_bytes(setup, compiled)
     print(f"Xeno Combat Tools rebuild integration installed. Original setup and boot backup: {backup}")
@@ -266,15 +269,19 @@ if __name__ == "__main__":
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--uninstall", action="store_true")
     action.add_argument("--deploy-only", action="store_true")
+    action.add_argument("--prepare-prompt-art-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         install = args.install.resolve(strict=True)
-        if args.uninstall:
+        if args.prepare_prompt_art_only:
+            validate_install(install)
+            prepare_prompt_art(install, install / "app/engine")
+        elif args.uninstall:
             uninstall(install)
         else:
             deploy(install)
             if not args.deploy_only:
                 rebuild(install, install / "app/engine/xc1de_setup.py")
                 print("Installed Xeno Combat Tools for XC1DE. Use the normal launcher and F8 to show or hide the meter.")
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError, zlib.error, configparser.Error) as error:
         parser.exit(1, f"{error}\n")
