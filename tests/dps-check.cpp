@@ -47,28 +47,37 @@ int main() {
     constexpr auto y = ArtFaceButtons[0];
     constexpr auto zl = 1ULL << 8;
     ArtShortcutInput artsInput;
-    assert(artsInput.Update(ArtLeftBumper, 1, palette, 100) == 0);
-    assert(artsInput.Update(0, 2, palette, 140) == ArtLeftBumper); // Cycle targets on release.
-    assert(artsInput.Update(0, 2, palette, 141) == ArtLeftBumper); // Repeated read of the same sample.
+    assert(artsInput.Update(PadLeft, 1, palette, 100) == 0);
+    assert(artsInput.Update(0, 2, palette, 140) == PadLeft); // Scroll the palette on a quick tap.
+    assert(artsInput.Update(0, 2, palette, 141) == PadLeft); // Repeated read of the same sample.
     assert(artsInput.Update(0, 3, palette, 145) == 0);
-    assert(artsInput.Update(ArtRightBumper, 4, palette, 150) == 0);
-    assert(artsInput.Update(ArtRightBumper | a, 5, palette, 160) == 0);
+    assert(artsInput.Update(PadRight, 4, palette, 150) == 0);
+    assert(artsInput.Update(PadRight | a, 5, palette, 160) == 0);
     assert(artsInput.request == 8 && artsInput.requestPalette == palette);
     artsInput.request = -1;
-    assert(artsInput.Update(ArtRightBumper | a, 6, palette, 170) == 0);
+    assert(artsInput.Update(PadRight | a, 6, palette, 170) == 0);
     assert(artsInput.request == -1); // Holding a face button never repeats an Art.
-    assert(artsInput.Update(a, 7, palette, 180) == 0); // No target cycle or confirm after an Art.
+    assert(artsInput.Update(a, 7, palette, 180) == 0); // No palette scroll or confirm after an Art.
     assert(artsInput.Update(0, 8, palette, 190) == 0);
-    assert(artsInput.Update(ArtLeftBumper | y, 9, palette, 200) == 0);
+    assert(artsInput.Update(PadLeft | y, 9, palette, 200) == 0);
     assert(artsInput.request == 0);
-    assert(artsInput.Update(ArtLeftBumper | y, 10, 0, 210) == 0);
+    assert(artsInput.Update(PadLeft | y, 10, 0, 210) == 0);
     assert(artsInput.request == -1); // A menu, lost focus, or Chain Attack cancels a pending Art.
     assert(artsInput.Update(0, 11, 0, 220) == 0);
-    assert(artsInput.Update(zl | ArtRightBumper | a, 12, palette, 230) == (zl | ArtRightBumper | a));
+    assert(artsInput.Update(zl | PadRight | a, 12, palette, 230) == (zl | PadRight | a));
     assert(artsInput.request == -1); // Camera and party-command modifiers win.
     assert(artsInput.Update(0, 13, palette, 240) == 0);
-    assert(artsInput.Update(ArtLeftBumper | ArtRightBumper, 14, palette, 250) == ArtBumpers);
+    assert(artsInput.Update(PadLeft | PadRight, 14, palette, 250) == (PadLeft | PadRight));
     assert(artsInput.request == -1);
+    constexpr uint64_t lb = 1ULL << 6, rb = 1ULL << 7, zr = 1ULL << 9;
+    assert(artsInput.Update(lb | rb, 15, palette, 260) == (lb | rb));
+    assert(artsInput.Update(lb, 16, palette, 260 + ArtHoldMs) == lb);
+    assert(artsInput.Update(0, 17, palette, 390) == 0); // No synthetic targeting.
+    assert(artsInput.Update(zr | PadRight, 18, palette, 400) == (zr | PadRight));
+    assert(artsInput.Update(0, 19, palette, 410) == 0);
+    assert(artsInput.Update(PadLeft, 20, palette, 420) == 0);
+    assert(artsInput.Update(PadLeft, 21, palette, 420 + ArtHoldMs) == 0);
+    assert(artsInput.Update(0, 22, palette, 421 + ArtHoldMs) == 0); // Releasing a hold does not scroll.
 
     const auto promptFile = std::filesystem::temp_directory_path() /
         ("xeno-art-prompts-" + std::to_string(GetCurrentProcessId()) + ".ini");
@@ -84,9 +93,9 @@ int main() {
     constexpr int leftCenters[]{736, 864, 992, 1120};
     constexpr int rightCenters[]{1440, 1568, 1696, 1824};
     for (int i = 0; i < 4; ++i) {
-        const auto l = ArtBadgeRect({0, 0, 2560, 1440}, ArtLeftBumper, i, true);
-        const auto r = ArtBadgeRect({0, 0, 2560, 1440}, ArtRightBumper, i, true);
-        const auto wide = ArtBadgeRect({0, 0, 3440, 1440}, ArtRightBumper, i, true);
+        const auto l = ArtBadgeRect({0, 0, 2560, 1440}, PadLeft, i, true);
+        const auto r = ArtBadgeRect({0, 0, 2560, 1440}, PadRight, i, true);
+        const auto wide = ArtBadgeRect({0, 0, 3440, 1440}, PadRight, i, true);
         assert((l.left + l.right) / 2 == leftCenters[i] && (r.left + r.right) / 2 == rightCenters[i]);
         assert((l.top + l.bottom) / 2 == 1136 && wide.left - r.left == 440);
     }
@@ -317,7 +326,7 @@ int main() {
         controllerSample.x[29] = base + 0x16000;
         controllerSample.x[31] = base + 0x16100;
         Put<uint32_t>(base + 0x16120, 1);
-        Put<uint64_t>(base + 0x16108, ArtLeftBumper | y);
+        Put<uint64_t>(base + 0x16108, PadLeft | y);
         MonadoDpsController(&controllerSample);
         assert(Guest<uint64_t>(base + 0x16108) == 0);
         assert(MonadoDpsArtShortcut(&battlePalette) == 0);

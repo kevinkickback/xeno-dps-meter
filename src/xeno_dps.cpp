@@ -197,17 +197,16 @@ constexpr uint64_t PadRight = 1ULL << 14;
 constexpr uint64_t PadDown = 1ULL << 15;
 constexpr uint64_t PadDirections = PadLeft | PadUp | PadRight | PadDown;
 constexpr ULONGLONG PadHoldMs = 650;
-constexpr uint64_t ArtLeftBumper = 1ULL << 6;
-constexpr uint64_t ArtRightBumper = 1ULL << 7;
-constexpr uint64_t ArtBumpers = ArtLeftBumper | ArtRightBumper;
+constexpr uint64_t ArtBankDirections = PadLeft | PadRight;
 constexpr uint64_t ArtTriggers = (1ULL << 8) | (1ULL << 9);
 constexpr std::array<uint64_t, 4> ArtFaceButtons{1ULL << 3, 1ULL << 2, PadB, 1ULL};
 constexpr uint64_t ArtFaceMask = 0xf;
 constexpr ULONGLONG ArtSampleTimeout = 120;
+constexpr ULONGLONG ArtHoldMs = 120;
 
 struct ArtShortcutInput {
     uint64_t previous = 0;
-    uint64_t bumper = 0;
+    uint64_t heldDirection = 0;
     uint64_t suppressed = 0;
     uint64_t replay = 0;
     uint64_t sample = 0;
@@ -224,29 +223,30 @@ struct ArtShortcutInput {
         suppressed &= buttons;
         const auto pressed = buttons & ~previous;
         previous = buttons;
-        const auto shoulders = buttons & ArtBumpers;
-        const bool ordinaryInput = palette && !(buttons & (ArtTriggers | PadDirections)) && shoulders != ArtBumpers;
+        const auto direction = buttons & ArtBankDirections;
+        const bool ordinaryInput = palette && !(buttons & (ArtTriggers | PadUp | PadDown)) &&
+            direction != ArtBankDirections;
         if (!ordinaryInput) {
-            bumper = 0;
+            heldDirection = 0;
             request = -1;
             replay = 0;
-        } else if (bumper && !(buttons & bumper)) {
-            if (!used) replay = bumper;
-            bumper = 0;
+        } else if (heldDirection && !(buttons & heldDirection)) {
+            if (!used && now - pressedAt < ArtHoldMs) replay = heldDirection;
+            heldDirection = 0;
         }
-        if (ordinaryInput && !bumper && (pressed & shoulders) && !suppressed) {
-            bumper = shoulders;
+        if (ordinaryInput && !heldDirection && (pressed & direction) && !suppressed) {
+            heldDirection = direction;
             pressedAt = now;
             used = false;
         }
-        if (bumper) {
-            suppressed |= bumper;
+        if (heldDirection) {
+            suppressed |= heldDirection;
             const auto face = pressed & ArtFaceMask;
             suppressed |= face;
             if (face) used = true;
             const auto button = std::find(ArtFaceButtons.begin(), ArtFaceButtons.end(), face);
             if (button != ArtFaceButtons.end()) {
-                request = static_cast<int>(button - ArtFaceButtons.begin()) + (bumper == ArtRightBumper ? 5 : 0);
+                request = static_cast<int>(button - ArtFaceButtons.begin()) + (heldDirection == PadRight ? 5 : 0);
                 requestPalette = palette;
             }
         }
@@ -1347,7 +1347,8 @@ ArtGlyphs ReadArtAtlas(const std::filesystem::path& path, const std::array<int, 
     const int blocks = side / 4;
     const int stride = (width + 15) / 16;
     int gobHeight = 1;
-    while (gobHeight < 8 && height / 4 > 8 * gobHeight) gobHeight *= 2;
+    // The 768×384 Switch 2 HUD atlas uses sixteen vertical GOBs per block.
+    while (gobHeight < 16 && height / 4 > 8 * gobHeight) gobHeight *= 2;
     ArtGlyphs glyphs;
     for (size_t i = 0; i < glyphs.size(); ++i) {
         if (cells[i] < 0) continue;
@@ -1435,7 +1436,7 @@ RECT ArtBadgeRect(RECT client, uint64_t bank, int index, bool keepAspect) {
     const LONG frameHeight = keepAspect ? (std::min<LONG>)(height, MulDiv(width, 9, 16)) : height;
     // Regular palette in 1280×720 HUD coordinates. The wider gap beside
     // the Talent Art is 80 units, then the regular Arts are 64 units apart.
-    const int offset = bank == ArtLeftBumper ? -272 + 64 * index : 80 + 64 * index;
+    const int offset = bank == PadLeft ? -272 + 64 * index : 80 + 64 * index;
     const LONG centerX = client.left + width / 2 + MulDiv(offset, frameWidth, 1280);
     const LONG centerY = client.top + (height - frameHeight) / 2 + MulDiv(568, frameHeight, 720);
     const LONG diameter = (std::max)(18, MulDiv(19, frameHeight, 720));
@@ -1490,8 +1491,8 @@ uint64_t ArtHintBank(ULONGLONG now) {
     uint64_t bank = 0;
     if (artPalette && now - artPaletteSampledAt < ArtSampleTimeout) {
         for (const auto& input : artInputs) {
-            if (input.bumper && now - input.sampledAt < ArtSampleTimeout && now - input.pressedAt >= 120) {
-                bank = input.bumper;
+            if (input.heldDirection && now - input.sampledAt < ArtSampleTimeout && now - input.pressedAt >= ArtHoldMs) {
+                bank = input.heldDirection;
                 break;
             }
         }
@@ -1903,8 +1904,10 @@ void MonadoDpsStart() {
     trace = GetEnvironmentVariableA("MONADO_DPS_TRACE", value, sizeof(value)) != 0 && value[0] == '1';
     const auto length = GetFullPathNameW(MeterSettings, MAX_PATH, settingsFile, nullptr);
     if (!length || length >= MAX_PATH) settingsFile[0] = 0;
-    artShortcutsEnabled = settingsFile[0] &&
-        GetPrivateProfileIntW(L"Controls", L"BumperArts", 0, settingsFile) == 1;
+    if (settingsFile[0]) {
+        const auto previousSetting = GetPrivateProfileIntW(L"Controls", L"BumperArts", 0, settingsFile);
+        artShortcutsEnabled = GetPrivateProfileIntW(L"Controls", L"DpadArts", previousSetting, settingsFile) == 1;
+    }
     Trace("boot");
     if (const auto thread = CreateThread(nullptr, 0, HudThread, nullptr, 0, nullptr)) CloseHandle(thread);
 }
