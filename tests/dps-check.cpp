@@ -41,6 +41,35 @@ int main() {
     standalone = true;
     assert(ProfileFeatures());
     SetFeatures(DamageFeature | CooldownFeature);
+
+    constexpr uint64_t palette = 0x123;
+    constexpr auto a = ArtFaceButtons[3];
+    constexpr auto y = ArtFaceButtons[0];
+    constexpr auto zl = 1ULL << 8;
+    ArtShortcutInput artsInput;
+    assert(artsInput.Update(ArtLeftBumper, 1, palette, 100) == 0);
+    assert(artsInput.Update(0, 2, palette, 140) == ArtLeftBumper); // Cycle targets on release.
+    assert(artsInput.Update(0, 2, palette, 141) == ArtLeftBumper); // Repeated read of the same sample.
+    assert(artsInput.Update(0, 3, palette, 145) == 0);
+    assert(artsInput.Update(ArtRightBumper, 4, palette, 150) == 0);
+    assert(artsInput.Update(ArtRightBumper | a, 5, palette, 160) == 0);
+    assert(artsInput.request == 8 && artsInput.requestPalette == palette);
+    artsInput.request = -1;
+    assert(artsInput.Update(ArtRightBumper | a, 6, palette, 170) == 0);
+    assert(artsInput.request == -1); // Holding a face button never repeats an Art.
+    assert(artsInput.Update(a, 7, palette, 180) == 0); // No target cycle or confirm after an Art.
+    assert(artsInput.Update(0, 8, palette, 190) == 0);
+    assert(artsInput.Update(ArtLeftBumper | y, 9, palette, 200) == 0);
+    assert(artsInput.request == 0);
+    assert(artsInput.Update(ArtLeftBumper | y, 10, 0, 210) == 0);
+    assert(artsInput.request == -1); // A menu, lost focus, or Chain Attack cancels a pending Art.
+    assert(artsInput.Update(0, 11, 0, 220) == 0);
+    assert(artsInput.Update(zl | ArtRightBumper | a, 12, palette, 230) == (zl | ArtRightBumper | a));
+    assert(artsInput.request == -1); // Camera and party-command modifiers win.
+    assert(artsInput.Update(0, 13, palette, 240) == 0);
+    assert(artsInput.Update(ArtLeftBumper | ArtRightBumper, 14, palette, 250) == ArtBumpers);
+    assert(artsInput.request == -1);
+
     const RECT view{0, 0, 2560, 1440};
     const int height = PanelHeight(3, false, false);
     const POINT place = PanelOffset({DefaultX, DefaultY}, view, height);
@@ -80,7 +109,7 @@ int main() {
     assert(pad.Update(PadB | PadRight, 2200) == (PadB | PadRight));
     constexpr uint64_t base = 0x7210000000ULL;
     constexpr uint64_t global = 0x7100bd0000ULL;
-    for (const auto address : {base, global}) {
+    for (const auto address : {base, global, uint64_t{0x7100a00000ULL}}) {
         if (!VirtualAlloc(reinterpret_cast<void*>(address), 0x30000,
                           MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) {
             std::fprintf(stderr, "Unable to reserve synthetic guest memory (%lu)\n", GetLastError());
@@ -244,6 +273,43 @@ int main() {
     Put(base + 0x2500 + 0xc0, base + 0x2700);
     Put(base + 0x2700 + 0x10, actor);
     assert(ReadHudState(true) == HudState::Gameplay);
+
+    {
+        const auto savedMeter = meter;
+        meter.active = true;
+        meter.participantCount = 1;
+        artShortcutsEnabled = true;
+        controllerAllowed.store(true);
+        Ctx battlePalette{};
+        battlePalette.x[0] = base + 0x12000;
+        const auto ui = battlePalette.x[0];
+        Put<uint32_t>(ui + 0x54, 1);
+        Put(ui + 0x28, base + 0x13000);
+        Put(base + 0x13008, base + 0x14000);
+        Put(base + 0x14fe8, base + 0x15000);
+        Put<uint32_t>(ui + 0x1c8, 4);
+        Put<uint32_t>(0x7100a0b378ULL, 7);
+        Put<uint16_t>(ui + 0xc8 + 7 * 0x10, 16);
+        assert(MonadoDpsArtShortcut(&battlePalette) == -1);
+        assert(artPalette == ui); // Real palette update opens the controller gate.
+        Ctx controllerSample{};
+        controllerSample.x[29] = base + 0x16000;
+        controllerSample.x[31] = base + 0x16100;
+        Put<uint32_t>(base + 0x16120, 1);
+        Put<uint64_t>(base + 0x16108, ArtLeftBumper | y);
+        MonadoDpsController(&controllerSample);
+        assert(Guest<uint64_t>(base + 0x16108) == 0);
+        assert(MonadoDpsArtShortcut(&battlePalette) == 0);
+        assert(MonadoDpsArtShortcut(&battlePalette) == -1); // Exactly one native confirm is queued.
+        Put<uint64_t>(base + 0x1000 + 0x150, 0x2000);
+        assert(MonadoDpsArtShortcut(&battlePalette) == -1 && !artPalette);
+        Put<uint64_t>(base + 0x1000 + 0x150, 0);
+        Put<uint32_t>(ui + 0x54, 0x41);
+        assert(MonadoDpsArtShortcut(&battlePalette) == -1 && !artPalette);
+        artShortcutsEnabled = false;
+        controllerAllowed.store(false);
+        meter = savedMeter;
+    }
 
     Put<uint64_t>(flags, 1ULL << 35);
     assert(ReadHudState(true) == HudState::Menu);

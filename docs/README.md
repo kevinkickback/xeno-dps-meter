@@ -26,6 +26,15 @@ To upgrade, run the new installer with the game closed. For Monado Next, select 
 | Unlock and move | **F9**, then the arrow keys | Hold **L3 + R3**, then use the **D-pad** |
 | Lock and keep position | **F9** | **B / Cancel** |
 
+### Experimental bumper Art shortcuts
+
+With the game closed, add `BumperArts=1` under `[Controls]` in the game's meter settings file. Use `monado-dps.ini` for Monado Next or `xeno-dps.ini` for XC1DE NS2 Recomp. On Monado Next, enable **Show DPS Meter** in **F1 → Cheats**. The shortcuts use the meter's native combat detection.
+
+- Tap **L** or **R** (**LB** or **RB** on Xbox) to cycle targets when you release the button.
+- Hold **L** or **R** to see the face-button order for the four Arts on that side. Press a face button to use the corresponding Art.
+- Use the normal palette controls for the Talent Art. The shortcuts give priority to **ZL**, **ZR**, and the D-pad, and are limited to the regular combat palette.
+- Set `BumperArts=0` with the game closed to restore stock bumper behavior.
+
 The meter defaults to the bottom-left corner and remembers where you move it. It hides in menus and detected cutscenes. Temporarily hiding the meter keeps tracking active. When the game’s battle-end signal is unavailable, a long gap between damage events can split an encounter.
 
 ## 🛠️ Help

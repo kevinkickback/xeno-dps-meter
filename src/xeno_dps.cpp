@@ -193,6 +193,67 @@ constexpr uint64_t PadRight = 1ULL << 14;
 constexpr uint64_t PadDown = 1ULL << 15;
 constexpr uint64_t PadDirections = PadLeft | PadUp | PadRight | PadDown;
 constexpr ULONGLONG PadHoldMs = 650;
+constexpr uint64_t ArtLeftBumper = 1ULL << 6;
+constexpr uint64_t ArtRightBumper = 1ULL << 7;
+constexpr uint64_t ArtBumpers = ArtLeftBumper | ArtRightBumper;
+constexpr uint64_t ArtTriggers = (1ULL << 8) | (1ULL << 9);
+constexpr std::array<uint64_t, 4> ArtFaceButtons{1ULL << 3, 1ULL << 2, PadB, 1ULL};
+constexpr uint64_t ArtFaceMask = 0xf;
+constexpr ULONGLONG ArtSampleTimeout = 120;
+
+struct ArtShortcutInput {
+    uint64_t previous = 0;
+    uint64_t bumper = 0;
+    uint64_t suppressed = 0;
+    uint64_t replay = 0;
+    uint64_t sample = 0;
+    uint64_t requestPalette = 0;
+    ULONGLONG pressedAt = 0;
+    ULONGLONG sampledAt = 0;
+    int request = -1;
+    bool used = false;
+
+    uint64_t Update(uint64_t buttons, uint64_t sampleNumber, uint64_t palette, ULONGLONG now) {
+        if (sampleNumber != sample || buttons != previous) replay = 0;
+        sample = sampleNumber;
+        sampledAt = now;
+        suppressed &= buttons;
+        const auto pressed = buttons & ~previous;
+        previous = buttons;
+        const auto shoulders = buttons & ArtBumpers;
+        const bool ordinaryInput = palette && !(buttons & (ArtTriggers | PadDirections)) && shoulders != ArtBumpers;
+        if (!ordinaryInput) {
+            bumper = 0;
+            request = -1;
+            replay = 0;
+        } else if (bumper && !(buttons & bumper)) {
+            if (!used) replay = bumper;
+            bumper = 0;
+        }
+        if (ordinaryInput && !bumper && (pressed & shoulders) && !suppressed) {
+            bumper = shoulders;
+            pressedAt = now;
+            used = false;
+        }
+        if (bumper) {
+            suppressed |= bumper;
+            const auto face = pressed & ArtFaceMask;
+            suppressed |= face;
+            if (face) used = true;
+            const auto button = std::find(ArtFaceButtons.begin(), ArtFaceButtons.end(), face);
+            if (button != ArtFaceButtons.end()) {
+                request = static_cast<int>(button - ArtFaceButtons.begin()) + (bumper == ArtRightBumper ? 5 : 0);
+                requestPalette = palette;
+            }
+        }
+        return (buttons & ~suppressed) | replay;
+    }
+};
+
+bool artShortcutsEnabled = false; // Read once before the game starts polling input.
+uint64_t artPalette = 0;
+ULONGLONG artPaletteSampledAt = 0;
+std::array<ArtShortcutInput, 9> artInputs;
 
 struct ControllerShortcuts {
     bool moving = false;
@@ -263,6 +324,10 @@ ControllerInput TakeControllerInput(bool allowed, bool cancel, ULONGLONG now) {
     } else if (cancel) {
         controller.moving = false;
         controller.handledChord = true;
+    }
+    if (!allowed || controller.moving || controller.chord) {
+        artPalette = 0;
+        for (auto& input : artInputs) input.Update(input.previous, input.sample, 0, input.sampledAt);
     }
     const ControllerInput result{controller.nudge, controller.toggleVisibility, controller.moving};
     controller.nudge = {};
@@ -531,6 +596,27 @@ HudState ReadHudState(bool hideDuringEvents, const char** detail = nullptr) {
     if ((flags & fullscreenMenu) || sequence == HudState::Menu) return report(HudState::Menu, "fullscreen-menu");
     if (hideDuringEvents && (flags & eventFlags)) return report(HudState::Event, "scripted-event");
     return report(HudState::Gameplay, "gameplay");
+}
+
+bool OrdinaryArtPalette(uint64_t palette) {
+    // The native battle palette update ignores hidden or input-locked
+    // palettes. Bit 6 switches banks, and +0x5c selects a follow-up menu.
+    const auto flags = Guest<uint32_t>(palette + 0x54);
+    if ((flags & 0x45) != 1 || Guest<uint32_t>(palette + 0x5c) || Guest<uint32_t>(palette + 0x1cc))
+        return false;
+    const auto view = Guest<uint64_t>(Guest<uint64_t>(palette + 0x28) + 8);
+    return Guest<uint64_t>(view + 0xfe8) != 0 && Guest<uint32_t>(palette + 0x1c8) < 9;
+}
+
+bool ArtCombatActive() {
+    if (!(features.load(std::memory_order_relaxed) & DamageFeature)) return false;
+    const auto world = observedWorld.load(std::memory_order_relaxed);
+    // The ChainAttack sequence sets this bit on entry and clears it on exit.
+    if (!world || (Guest<uint64_t>(world + 0x150) & 0x2000)) return false;
+    AcquireSRWLockShared(&lock);
+    const bool active = meter.active && meter.participantCount;
+    ReleaseSRWLockShared(&lock);
+    return active;
 }
 
 const wchar_t* CharacterName(uint16_t row) {
@@ -1157,6 +1243,64 @@ LRESULT CALLBACK HudProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) 
     return 0;
 }
 
+LRESULT CALLBACK ArtHintProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_NCHITTEST) return HTTRANSPARENT;
+    if (message != WM_PAINT) return DefWindowProcW(hwnd, message, wParam, lParam);
+    PAINTSTRUCT paint{};
+    const auto dc = BeginPaint(hwnd, &paint);
+    RECT area{};
+    GetClientRect(hwnd, &area);
+    const auto background = CreateSolidBrush(RGB(35, 29, 24));
+    FillRect(dc, &area, background);
+    DeleteObject(background);
+    SetBkMode(dc, TRANSPARENT);
+    const auto font = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+    constexpr std::array labels{L"Y", L"X", L"B", L"A"};
+    for (int i = 0; i < 4; ++i) {
+        const auto width = area.right / 4;
+        DrawTextLine(dc, labels[i], {i * width, 0, (i + 1) * width, area.bottom},
+            DT_CENTER, RGB(255, 243, 218));
+    }
+    SelectObject(dc, font);
+    EndPaint(hwnd, &paint);
+    return 0;
+}
+
+uint64_t ArtHintBank(ULONGLONG now) {
+    AcquireSRWLockShared(&controllerLock);
+    uint64_t bank = 0;
+    if (artPalette && now - artPaletteSampledAt < ArtSampleTimeout) {
+        for (const auto& input : artInputs) {
+            if (input.bumper && now - input.sampledAt < ArtSampleTimeout && now - input.pressedAt >= 120) {
+                bank = input.bumper;
+                break;
+            }
+        }
+    }
+    ReleaseSRWLockShared(&controllerLock);
+    return bank;
+}
+
+void UpdateArtHint(HWND& hint, HWND owner, HINSTANCE instance, uint64_t bank) {
+    if (!bank) {
+        if (IsWindow(hint) && IsWindowVisible(hint)) ShowWindow(hint, SW_HIDE);
+        return;
+    }
+    if (!IsWindow(hint))
+        hint = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+            L"XenoCombatArtHint", L"Art shortcuts", WS_POPUP, 0, 0, 0, 0, owner, nullptr, instance, nullptr);
+    if (!hint) return;
+    SetLayeredWindowAttributes(hint, 0, 235, LWA_ALPHA);
+    RECT area{};
+    if (!GetClientRect(owner, &area)) return;
+    const auto cell = (std::max)(26L, area.bottom / 20);
+    POINT location{area.right / 2 + (bank == ArtLeftBumper ? -9 * cell / 2 : cell / 2),
+                   area.bottom - (std::max)(95L, area.bottom / 4)};
+    ClientToScreen(owner, &location);
+    SetWindowPos(hint, HWND_TOP, location.x, location.y, cell * 4, (std::max)(22L, cell / 2),
+        SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
 DWORD WINAPI HudThread(void*) {
     const auto instance = GetModuleHandleW(nullptr);
     constexpr auto className = L"MonadoNextDpsOverlay";
@@ -1165,6 +1309,11 @@ DWORD WINAPI HudThread(void*) {
     setup.lpfnWndProc = HudProc;
     setup.lpszClassName = className;
     if (!RegisterClassW(&setup)) return 0;
+    if (artShortcutsEnabled) {
+        setup.lpfnWndProc = ArtHintProc;
+        setup.lpszClassName = L"XenoCombatArtHint";
+        RegisterClassW(&setup);
+    }
 
     wchar_t theme[16]{};
     GetPrivateProfileStringW(L"Overlay", L"Theme", L"native", theme, 16, settingsFile);
@@ -1174,6 +1323,7 @@ DWORD WINAPI HudThread(void*) {
     panelPosition.x = static_cast<LONG>(GetPrivateProfileIntW(L"Overlay", L"X", DefaultX, settingsFile));
     panelPosition.y = static_cast<LONG>(GetPrivateProfileIntW(L"Overlay", L"Y", DefaultY, settingsFile));
     HWND hud = nullptr;
+    HWND artHint = nullptr;
     bool enabled = true;
     bool heldToggle = false;
     bool heldMove = false;
@@ -1241,10 +1391,13 @@ DWORD WINAPI HudThread(void*) {
                 arrowsActive = false;
             }
             if (hud && IsWindowVisible(hud)) ShowWindow(hud, SW_HIDE);
+            if (artShortcutsEnabled) UpdateArtHint(artHint, nullptr, instance, 0);
             Sleep(50);
             continue;
         }
         if (!IsWindow(gameWindow) || !IsWindowVisible(gameWindow) || !IsWindow(hud)) {
+            if (IsWindow(artHint)) DestroyWindow(artHint);
+            artHint = nullptr;
             if (IsWindow(hud)) DestroyWindow(hud);
             hud = nullptr;
             gameWindow = nullptr;
@@ -1291,6 +1444,8 @@ DWORD WINAPI HudThread(void*) {
         const bool inForegroundField = foreground && inGameplay && !IsIconic(gameWindow);
         const bool keyboardMoveRequested = inForegroundField && moveRequested;
         const auto controllerInput = TakeControllerInput(inForegroundField, keyboardMoveRequested || keyboardToggle, now);
+        if (artShortcutsEnabled)
+            UpdateArtHint(artHint, gameWindow, instance, inForegroundField ? ArtHintBank(now) : 0);
         if (keyboardToggle || controllerInput.toggleVisibility) enabled = !enabled;
         if (!inForegroundField || !enabled) keyboardMove = false;
         if (keyboardMoveRequested) {
@@ -1404,28 +1559,60 @@ void MonadoDpsCompanionCooldowns(Ctx* context) {
 }
 
 void MonadoDpsController(Ctx* context) {
-    if (!controllerAllowed.load(std::memory_order_relaxed)) return;
+    if (!artShortcutsEnabled && !controllerAllowed.load(std::memory_order_relaxed)) return;
     const auto state = context->x[31];
     // GetNpadState has returned into the caller's stack buffer. All five styles
     // share the sampling number, buttons and connection attributes at these offsets.
-    if (!(Guest<uint32_t>(state + 0x20) & 1)) return;
     const auto id = Guest<uint32_t>(context->x[29] - 4);
     if (id > 7 && id != 0x20) return;
+    if (!(Guest<uint32_t>(state + 0x20) & 1)) return;
     const auto buttons = Guest<uint64_t>(state + 8);
+    auto filtered = buttons;
     AcquireSRWLockExclusive(&controllerLock);
     if (controllerAllowed.load(std::memory_order_relaxed)) {
         if (controllerId == NoController && (buttons & PadSticks) == PadSticks) controllerId = id;
         if (controllerId == id) {
             lastControllerSample = GetTickCount64();
-            const auto filtered = controller.Update(buttons, lastControllerSample);
-            if (filtered != buttons) {
-                WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(state + 8),
-                    &filtered, sizeof(filtered), nullptr);
-            }
+            filtered = controller.Update(buttons, lastControllerSample);
             if (!controller.moving && !controller.chord && !controller.consumed) controllerId = NoController;
         }
     }
+    if (artShortcutsEnabled) {
+        const auto now = GetTickCount64();
+        auto& input = artInputs[id == 0x20 ? 8 : id];
+        const bool allowed = controllerAllowed.load(std::memory_order_relaxed) &&
+            now - artPaletteSampledAt < ArtSampleTimeout && !controller.moving && !controller.chord;
+        filtered = input.Update(filtered, Guest<uint64_t>(state), allowed ? artPalette : 0, now);
+    }
     ReleaseSRWLockExclusive(&controllerLock);
+    if (filtered != buttons)
+        WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(state + 8), &filtered, sizeof(filtered), nullptr);
+}
+
+int MonadoDpsArtShortcut(Ctx* context) {
+    if (!artShortcutsEnabled) return -1;
+    const auto palette = context->x[0];
+    const auto now = GetTickCount64();
+    const bool allowed = controllerAllowed.load(std::memory_order_relaxed) &&
+        OrdinaryArtPalette(palette) && ArtCombatActive();
+    int slot = -1;
+    AcquireSRWLockExclusive(&controllerLock);
+    artPalette = allowed ? palette : 0;
+    artPaletteSampledAt = now;
+    for (auto& input : artInputs) {
+        if (slot < 0 && allowed && input.requestPalette == palette && now - input.sampledAt < ArtSampleTimeout)
+            slot = input.request;
+        input.request = -1;
+    }
+    ReleaseSRWLockExclusive(&controllerLock);
+    if (slot < 0 || Guest<uint32_t>(palette + 0x50) || ReadHudState(true) != HudState::Gameplay) return -1;
+
+    // The regular palette stores IDs in native order, which alternates sides.
+    // High IDs represent system commands, and zero represents an empty slot.
+    const auto index = Guest<uint32_t>(0x7100A0B378ULL + slot * 4);
+    if (index < 1 || index > 8) return -1;
+    const auto id = Guest<uint16_t>(palette + 0xc8 + index * 0x10);
+    return id && id < 0x8000 ? slot : -1;
 }
 
 void MonadoDpsStart() {
@@ -1445,6 +1632,8 @@ void MonadoDpsStart() {
     trace = GetEnvironmentVariableA("MONADO_DPS_TRACE", value, sizeof(value)) != 0 && value[0] == '1';
     const auto length = GetFullPathNameW(MeterSettings, MAX_PATH, settingsFile, nullptr);
     if (!length || length >= MAX_PATH) settingsFile[0] = 0;
+    artShortcutsEnabled = settingsFile[0] &&
+        GetPrivateProfileIntW(L"Controls", L"BumperArts", 0, settingsFile) == 1;
     Trace("boot");
     if (const auto thread = CreateThread(nullptr, 0, HudThread, nullptr, 0, nullptr)) CloseHandle(thread);
 }

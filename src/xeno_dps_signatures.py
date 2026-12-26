@@ -17,6 +17,17 @@ TRIAL_SHOP_EDITS = {}
 for address, opening in ((0x3d0320, "true"), (0x3d0520, "false")):
     entry = f"void f_7100{address:06x}(Ctx *__restrict c) {{"
     TRIAL_SHOP_EDITS[entry] = entry + f"\n  MonadoDpsTrialShop({opening});"
+ART_PALETTE_ENTRY = "void f_71002cf520(Ctx *__restrict c) {"
+ART_PALETTE_EDIT = ART_PALETTE_ENTRY + """
+  if (const int slot = MonadoDpsArtShortcut(c); slot >= 0) {
+    const uint64_t palette = c->x[0];
+    wr32(palette + 0x1c8, static_cast<uint32_t>(slot));
+    Ctx cursor = *c;
+    cursor.x[0] = rd64(rd64(palette + 0x28) + 8);
+    cursor.x[1] = rd32(0x7100a0b378ULL + slot * 4);
+    f_71002ce920(&cursor);
+    wr32(palette + 0x50, 1);
+  }"""
 GUEST_SIGNATURES = {
     # The two native target-name callers and the renderer's localized-text lookup.
     0x2f4848: '9230fa97e1230079e1230091e00700f9e00314aa0da7fc97',
@@ -94,6 +105,13 @@ GUEST_SIGNATURES = {
     0x3d0320: '7f2303d5fd7bbca9f70b00f9f65702a9',
     0x3d04e8: '880a40f982310090426829916002158b010540f99989f197',
     0x3d0520: '7f2303d5ffc300d1fd7b01a9f44f02a9',
+    # Ordinary palette update, confirm flag, cursor update, and Chain Attack gate.
+    0x2cf520: '085440b9082700367f2303d5ff0304d1fd7b0da9f6570ea9f44f0fa9fd430391f30300aa480010367f5200b9',
+    0x2cf7a4: '000940bd01102e1e0020211ea5100054',
+    0x2ce920: '00f447f93f00007121a09f5a08884fb902110453e7bbfc17',
+    0x2d23f8: '09c841b93f210071e900005414b00691e80314aa890640b93f0d0071010900544f000014c83900b008e10d910a5041390879a9b8ea013037',
+    0x5cea2c: 'f9ebea97680e40f9e0230091e80700f9c937019408a840f9080173b208a800f9e02300916c3801941f5014b9e00313aa',
+    0x5cf0d8: '00102e1e62008052e1031faa7747ec97e00300911d36019408a840f908f9729208a800f9e0030091c03601941f5014b9e0030091',
     # GetNpadState and the game's next instruction for each supported pad style.
     0x97aa28: 'e0030091a11300d1485f0194e2030091e00313aa',
     0x97aa94: 'a11300d1b8c20eb9315f0194e2030091e00313aa',
