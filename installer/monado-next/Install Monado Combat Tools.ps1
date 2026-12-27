@@ -13,6 +13,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $release = '0.3.1'
+$payloadRevision = 5
 $launcherSettings = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Monado Next/launcher.json'
 if (Test-Path -LiteralPath $launcherSettings -PathType Leaf) {
     $launcherSettings = Get-Content -LiteralPath $launcherSettings -Raw | ConvertFrom-Json
@@ -86,8 +87,18 @@ function Hash([string]$path) {
     (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
 }
 
+function Read-Cheat([string]$path) {
+    [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
+}
+
 function Test-CurrentCheat([string]$path) {
-    [IO.File]::ReadAllText($path).Replace("`r`n", "`n") -ceq [IO.File]::ReadAllText($cheat).Replace("`r`n", "`n")
+    (Read-Cheat $path) -ceq (Read-Cheat $cheat)
+}
+
+function Test-PreviousCheat([string]$path) {
+    $previousCheat = (Read-Cheat $cheat).Replace("`n[Quick Arts]`n40000000 00000000 00000000`n", '')
+    $previousLabel = $previousCheat.Replace('[Show Combo Arts Cooldowns]', '[Show AI Art Cooldown]')
+    (Read-Cheat $path) -cin @($previousCheat, $previousLabel)
 }
 
 function Assert-GameClosed {
@@ -190,7 +201,7 @@ try {
                 $installedCheat = Join-Path $mod 'cheats/BB7B2F62784F5FAA.txt'
                 if (Test-Path -LiteralPath $installedCheat -PathType Leaf) {
                     $files = @(Get-ChildItem -LiteralPath $mod -File -Force -Recurse)
-                    if ($files.Count -eq 1 -and ((Test-CurrentCheat $installedCheat) -or (Hash $installedCheat) -in $supersededCheatHashes)) {
+                    if ($files.Count -eq 1 -and ((Test-CurrentCheat $installedCheat) -or (Test-PreviousCheat $installedCheat) -or (Hash $installedCheat) -in $supersededCheatHashes)) {
                         & $python -X utf8 (Join-Path $package 'tools/local_data.py') $install remove-mod $installedProfile $name
                         if ($LASTEXITCODE) { throw 'The original EXE is restored, but the registered mod could not be retired.' }
                     }
@@ -207,7 +218,7 @@ try {
         '--baseline', $baseline, '--original-sha256', $stockHash)
     if (Test-Path -LiteralPath $original -PathType Leaf) { $buildArgs += @('--original', $original) }
     $candidate = Join-Path $projectRoot 'stage/xcde.dps-next.exe'
-    if ($BuildOnly -or $Rebuild -or !$previous -or $currentHash -eq $stockHash -or $previous.PackageVersion -ne $release) {
+    if ($BuildOnly -or $Rebuild -or !$previous -or $currentHash -eq $stockHash -or $previous.PackageVersion -ne $release -or $previous.PayloadRevision -ne $payloadRevision) {
         & $python -X utf8 @buildArgs
         if ($LASTEXITCODE) { throw 'The local DPS executable could not be rebuilt.' }
         $meterHash = Hash $candidate
@@ -261,10 +272,8 @@ try {
             }
         }
         $priorCheat = [IO.File]::ReadAllText($priorCheatPath)
-        $normalized = $priorCheat.Replace("`r`n", "`n")
-        $previousLabel = [IO.File]::ReadAllText($cheat).Replace("`r`n", "`n").Replace('[Show Combo Arts Cooldowns]', '[Show AI Art Cooldown]')
         if (($migrate -and (Hash $priorCheatPath) -notin $supersededCheatHashes) -or
-            ($upgrade -and $normalized -cne $previousLabel)) {
+            ($upgrade -and !(Test-PreviousCheat $priorCheatPath))) {
             throw "The existing package contains an unrecognized cheat file: $priorCheatPath"
         }
         foreach ($file in '.cheats_enabled.tsv', '.disabled.txt') {
@@ -289,6 +298,7 @@ try {
     }
     $nextManifest = ([ordered]@{
         PackageVersion = $release
+        PayloadRevision = $payloadRevision
         MeterExeSha256 = $meterHash
         OriginalExeSha256 = $stockHash
         Profiles = $registered

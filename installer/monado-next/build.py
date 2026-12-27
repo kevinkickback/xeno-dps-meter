@@ -28,7 +28,7 @@ include = baseline / "third_party/nxrecomp/recomp/include"
 stub = baseline / "xc2/src/xc2_stub.cpp"
 sys.path.insert(0, str(baseline / "tools/python/Lib/site-packages"))
 sys.path.insert(0, str(root / 'src'))
-from xeno_dps_signatures import ART_PALETTE_EDIT, ART_PALETTE_ENTRY, COOLDOWN_UPDATE, ENEMY_NAME_EDITS, TRIAL_SHOP_EDITS, verify_main
+from xeno_dps_signatures import ART_LAYOUT_EDITS, ART_PALETTE_EDIT, ART_PALETTE_ENTRY, COOLDOWN_UPDATE, ENEMY_NAME_EDITS, TRIAL_SHOP_EDITS, verify_main
 
 if not __debug__:
     raise SystemExit("Compatibility checks require Python to run without optimization.")
@@ -45,6 +45,7 @@ destination.mkdir(exist_ok=True)
 edits = {
     **ENEMY_NAME_EDITS,
     **TRIAL_SHOP_EDITS,
+    **ART_LAYOUT_EDITS,
     ART_PALETTE_ENTRY: ART_PALETTE_EDIT,
     COOLDOWN_UPDATE: COOLDOWN_UPDATE + '\n  MonadoDpsCompanionCooldowns(c);',
     'nx_site_inline(c, 0x71004fe470ULL);': 'nx_site_inline(c, 0x71004fe470ULL); MonadoDpsDamage(c, true);',
@@ -91,7 +92,8 @@ for shard in sorted(lift.glob('c_*.cpp')):
         'void MonadoDpsBattleResult();\nvoid MonadoDpsObserveWorld(uint64_t);\n'
         'void MonadoDpsController(Ctx*);\nvoid MonadoDpsCompanionCooldowns(Ctx*);\n'
         'void MonadoDpsReadingEnemyName(bool);\nvoid MonadoDpsEnemyName(Ctx*);\n'
-        'void MonadoDpsTrialShop(bool);\nint MonadoDpsArtShortcut(Ctx*);\n' + body,
+        'void MonadoDpsTrialShop(bool);\nint MonadoDpsArtShortcut(Ctx*);\n'
+        'void MonadoDpsArtLayout(Ctx*, uint64_t (&)[9][4], void (*)(Ctx*));\nvoid MonadoDpsArtBackdrop(Ctx*);\n' + body,
         encoding='utf-8',
     )
     replacements[shard.stem] = source.with_suffix('.o')

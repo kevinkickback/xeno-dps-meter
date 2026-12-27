@@ -27,6 +27,10 @@ int main() {
     assert(ProfileFeatures() == CooldownFeature);
     std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tShow DPS Meter\n";
     assert(ProfileFeatures() == (DamageFeature | CooldownFeature));
+    std::ofstream(selector) << "Xeno Combat Tools\tQuick Arts\n";
+    assert(ProfileFeatures() == QuickArtsFeature);
+    std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tShow DPS Meter\n";
+    assert(ProfileFeatures() == (QuickArtsFeature | DamageFeature));
     std::ofstream(disabledMods) << "Xeno Combat Tools\n";
     assert(!ProfileFeatures());
     std::filesystem::remove(disabledMods);
@@ -51,33 +55,48 @@ int main() {
     assert(artsInput.Update(0, 2, palette, 140) == PadLeft); // Scroll the palette on a quick tap.
     assert(artsInput.Update(0, 2, palette, 141) == PadLeft); // Repeated read of the same sample.
     assert(artsInput.Update(0, 3, palette, 145) == 0);
-    assert(artsInput.Update(PadRight, 4, palette, 150) == 0);
-    assert(artsInput.Update(PadRight | a, 5, palette, 160) == 0);
+    constexpr auto tappedRight = 150;
+    assert(artsInput.Update(PadRight, 4, palette, tappedRight) == 0);
+    assert(artsInput.Update(PadRight | a, 5, palette, tappedRight + ArtHoldMs - 1) == a);
+    assert(artsInput.request == -1); // An early face press stays native.
+    assert(artsInput.Update(a, 6, palette, tappedRight + ArtHoldMs + 10) == (PadRight | a));
+    assert(artsInput.Update(0, 7, palette, 300) == 0);
+    assert(artsInput.Update(PadLeft | y, 8, palette, 310) == y);
+    assert(artsInput.request == -1); // Same-sample presses cannot trigger Quick Arts.
+    assert(artsInput.Update(PadLeft | y, 9, palette, 310 + ArtHoldMs) == y);
+    assert(artsInput.request == -1); // A face button already held cannot trigger Quick Arts.
+    assert(artsInput.Update(0, 10, palette, 440) == 0);
+
+    constexpr auto heldRight = 500;
+    assert(artsInput.Update(PadRight, 11, palette, heldRight) == 0);
+    assert(artsInput.Update(PadRight | a, 12, palette, heldRight + ArtHoldMs) == 0);
     assert(artsInput.request == 8 && artsInput.requestPalette == palette);
     artsInput.request = -1;
-    assert(artsInput.Update(PadRight | a, 6, palette, 170) == 0);
+    assert(artsInput.Update(PadRight | a, 13, palette, 630) == 0);
     assert(artsInput.request == -1); // Holding a face button never repeats an Art.
-    assert(artsInput.Update(a, 7, palette, 180) == 0); // No palette scroll or confirm after an Art.
-    assert(artsInput.Update(0, 8, palette, 190) == 0);
-    assert(artsInput.Update(PadLeft | y, 9, palette, 200) == 0);
+    assert(artsInput.Update(a, 14, palette, 640) == 0); // No palette scroll or confirm after an Art.
+    assert(artsInput.Update(0, 15, palette, 650) == 0);
+
+    assert(artsInput.Update(PadLeft, 16, palette, 700) == 0);
+    assert(artsInput.Update(PadLeft | y, 17, palette, 700 + ArtHoldMs) == 0);
     assert(artsInput.request == 0);
-    assert(artsInput.Update(PadLeft | y, 10, 0, 210) == 0);
+    assert(artsInput.Update(PadLeft | y, 18, 0, 830) == 0);
     assert(artsInput.request == -1); // A menu, lost focus, or Chain Attack cancels a pending Art.
-    assert(artsInput.Update(0, 11, 0, 220) == 0);
-    assert(artsInput.Update(zl | PadRight | a, 12, palette, 230) == (zl | PadRight | a));
+    assert(artsInput.Update(0, 19, 0, 840) == 0);
+    assert(artsInput.Update(zl | PadRight | a, 20, palette, 850) == (zl | PadRight | a));
     assert(artsInput.request == -1); // Camera and party-command modifiers win.
-    assert(artsInput.Update(0, 13, palette, 240) == 0);
-    assert(artsInput.Update(PadLeft | PadRight, 14, palette, 250) == (PadLeft | PadRight));
+    assert(artsInput.Update(0, 21, palette, 860) == 0);
+    assert(artsInput.Update(PadLeft | PadRight, 22, palette, 870) == (PadLeft | PadRight));
     assert(artsInput.request == -1);
     constexpr uint64_t lb = 1ULL << 6, rb = 1ULL << 7, zr = 1ULL << 9;
-    assert(artsInput.Update(lb | rb, 15, palette, 260) == (lb | rb));
-    assert(artsInput.Update(lb, 16, palette, 260 + ArtHoldMs) == lb);
-    assert(artsInput.Update(0, 17, palette, 390) == 0); // No synthetic targeting.
-    assert(artsInput.Update(zr | PadRight, 18, palette, 400) == (zr | PadRight));
-    assert(artsInput.Update(0, 19, palette, 410) == 0);
-    assert(artsInput.Update(PadLeft, 20, palette, 420) == 0);
-    assert(artsInput.Update(PadLeft, 21, palette, 420 + ArtHoldMs) == 0);
-    assert(artsInput.Update(0, 22, palette, 421 + ArtHoldMs) == 0); // Releasing a hold does not scroll.
+    assert(artsInput.Update(lb | rb, 23, palette, 880) == (lb | rb));
+    assert(artsInput.Update(lb, 24, palette, 880 + ArtHoldMs) == lb);
+    assert(artsInput.Update(0, 25, palette, 1010) == 0); // No synthetic targeting.
+    assert(artsInput.Update(zr | PadRight, 26, palette, 1020) == (zr | PadRight));
+    assert(artsInput.Update(0, 27, palette, 1030) == 0);
+    assert(artsInput.Update(PadLeft, 28, palette, 1040) == 0);
+    assert(artsInput.Update(PadLeft, 29, palette, 1040 + ArtHoldMs) == 0);
+    assert(artsInput.Update(0, 30, palette, 1050 + ArtHoldMs) == 0); // Releasing an armed hold does not scroll.
 
     const auto promptFile = std::filesystem::temp_directory_path() /
         ("xeno-art-prompts-" + std::to_string(GetCurrentProcessId()) + ".ini");
@@ -93,12 +112,22 @@ int main() {
     constexpr int leftCenters[]{736, 864, 992, 1120};
     constexpr int rightCenters[]{1440, 1568, 1696, 1824};
     for (int i = 0; i < 4; ++i) {
-        const auto l = ArtBadgeRect({0, 0, 2560, 1440}, PadLeft, i, true);
-        const auto r = ArtBadgeRect({0, 0, 2560, 1440}, PadRight, i, true);
-        const auto wide = ArtBadgeRect({0, 0, 3440, 1440}, PadRight, i, true);
+        const auto l = ArtBadgeRect({0, 0, 2560, 1440}, PadLeft, i, true, false);
+        const auto r = ArtBadgeRect({0, 0, 2560, 1440}, PadRight, i, true, false);
+        const auto wide = ArtBadgeRect({0, 0, 3440, 1440}, PadRight, i, true, false);
         assert((l.left + l.right) / 2 == leftCenters[i] && (r.left + r.right) / 2 == rightCenters[i]);
         assert((l.top + l.bottom) / 2 == 1136 && wide.left - r.left == 440);
     }
+
+    constexpr POINT leftDiamond[]{{832, 1136}, {928, 1040}, {928, 1232}, {1024, 1136}};
+    constexpr POINT rightDiamond[]{{1536, 1136}, {1632, 1040}, {1632, 1232}, {1728, 1136}};
+    for (int i = 0; i < 4; ++i) {
+        const auto l = ArtBadgeRect({0, 0, 2560, 1440}, PadLeft, i, true, true);
+        const auto r = ArtBadgeRect({0, 0, 2560, 1440}, PadRight, i, true, true);
+        assert((l.left + l.right) / 2 == leftDiamond[i].x && (l.top + l.bottom) / 2 == leftDiamond[i].y);
+        assert((r.left + r.right) / 2 == rightDiamond[i].x && (r.top + r.bottom) / 2 == rightDiamond[i].y);
+    }
+    assert(ArtSlotPosition(4, true).x == 0 && ArtSlotPosition(4, true).y == 0);
 
     const RECT view{0, 0, 2560, 1440};
     const int height = PanelHeight(3, false, false);
@@ -305,10 +334,117 @@ int main() {
     assert(ReadHudState(true) == HudState::Gameplay);
 
     {
+        constexpr uint32_t order[]{7, 5, 3, 1, 0, 2, 4, 6, 8};
+        for (size_t slot = 0; slot < std::size(order); ++slot)
+            Put(NativeArtOrder + slot * sizeof(uint32_t), order[slot]);
+        constexpr int dxByNativeSlot[]{0, -72, 72, -48, 48, 48, -48, 72, -72};
+        constexpr int dyByNativeSlot[]{0, 0, 0, 72, -72, -72, 72, 0, 0};
+        const auto clipBase = base + 0x19000;
+        struct Move {
+            uint64_t clip;
+            float x;
+            float y;
+        };
+        static std::vector<Move> moves;
+        const auto translate = +[](Ctx* c) { moves.push_back({c->x[0], c->v[0].f[0], c->v[1].f[0]}); };
+        const auto constructPalette = [&](bool missingCursor) {
+            uint64_t clips[9][4]{};
+            Ctx args{};
+            for (int slot = 0; slot < 9; ++slot) {
+                args.x[21] = slot * 0x120;
+                for (int part = 0; part < 4; ++part) {
+                    const auto clip = clipBase + (slot * 4 + part) * 0x200;
+                    args.x[part + 1] = clip;
+                    Put<uint64_t>(clip + 0x118, (missingCursor && slot == 8 && part == 3) ? 0 : clip + 0x180);
+                }
+                MonadoDpsArtLayout(&args, clips, translate);
+                assert(args.x[0] == 0); // The stock constructor receives its original registers.
+                if (slot < 8) assert(moves.empty());
+            }
+        };
+        constructPalette(false);
+        assert(moves.empty() && !diamondArtsApplied);
+        diamondArtsRequested = true;
+        constructPalette(true);
+        assert(moves.empty() && !diamondArtsApplied);
+        constructPalette(false);
+        assert(moves.size() == 32 && diamondArtsApplied);
+        for (size_t i = 0; i < moves.size(); ++i) {
+            const auto slot = order[i / 4 < 4 ? i / 4 : i / 4 + 1];
+            assert(slot);
+            assert(moves[i].clip == clipBase + (slot * 4 + i % 4) * 0x200);
+            assert(moves[i].x == dxByNativeSlot[slot] && moves[i].y == dyByNativeSlot[slot]);
+        }
+        diamondArtsRequested = false;
+        diamondArtsApplied = false;
+    }
+
+    {
+        const auto frame = base + 0x20000;
+        const auto records = base + 0x20100;
+        const auto cache = base + 0x20300;
+        const auto timeline = base + 0x22000;
+        constexpr std::array stockX{272, 208, 144, 80, -80, -144, -208, -272};
+        constexpr std::array diamondX{224, 176, 176, 128, -128, -176, -176, -224};
+        constexpr std::array diamondY{0, 48, -48, 0, 0, 48, -48, 0};
+        Ctx context{};
+        context.x[20] = frame;
+        context.x[22] = cache;
+        Put<uint32_t>(frame, 43);
+        Put<uint64_t>(frame + 0x18, timeline);
+        for (size_t i = 0; i < stockX.size(); ++i) {
+            const auto record = records + i * 4 * 8;
+            Put<uint32_t>(record, 0x201);
+            Put<uint16_t>(record + 4, 0xffff);
+            Put<uint16_t>(record + 6, static_cast<uint16_t>(70 + i));
+        }
+
+        diamondArtsRequested = true;
+        for (const auto firstPosition : {0xa700U, 0xa7d4U}) {
+            const float normalization = firstPosition == 0xa7d4 ? 1920.0f : 1280.0f;
+            for (size_t i = 0; i < stockX.size(); ++i) {
+                const auto entry = timeline + (70 + i) * 0x40;
+                const auto position = firstPosition + static_cast<uint32_t>(i * 0x40);
+                Put<uint32_t>(entry + 8, position);
+                Put<uint32_t>(entry + 12, position + 32);
+            }
+
+            // Only the eight parent translations change in the native loop.
+            for (size_t track = 0; track < 43; ++track) {
+                const auto slot = track / 4;
+                const bool backdrop = track < 32 && track % 4 == 0;
+                const float x = backdrop ? stockX[slot] / normalization : 0.1f;
+                const float y = 4.0f / normalization;
+                context.x[23] = track;
+                context.x[24] = records + track * 8;
+                Put(cache + 0x34, x);
+                Put(cache + 0x38, y);
+                Put(cache + 0x3c, 1.0f);
+                MonadoDpsArtBackdrop(&context);
+                const float expectedX = backdrop ? diamondX[slot] / normalization : x;
+                const float expectedY = y + (backdrop ? diamondY[slot] / normalization : 0);
+                assert(std::abs(Guest<float>(cache + 0x34) - expectedX) < 0.000001f);
+                assert(std::abs(Guest<float>(cache + 0x38) - expectedY) < 0.000001f);
+                assert(Guest<float>(cache + 0x3c) == 1.0f);
+            }
+        }
+        context.x[23] = 0;
+        context.x[24] = records;
+        Put(cache + 0x34, 0.2125f);
+        Put<uint32_t>(timeline + 70 * 0x40 + 8, 0);
+        MonadoDpsArtBackdrop(&context);
+        assert(Guest<float>(cache + 0x34) == 0.2125f); // A different timeline is ignored.
+        diamondArtsRequested = false;
+        Put<uint32_t>(timeline + 70 * 0x40 + 8, 0xa700);
+        MonadoDpsArtBackdrop(&context);
+        assert(Guest<float>(cache + 0x34) == 0.2125f);
+    }
+
+    {
         const auto savedMeter = meter;
-        meter.active = true;
-        meter.participantCount = 1;
-        artShortcutsEnabled = true;
+        meter = {};
+        const auto previousFeatures = features.exchange(QuickArtsFeature);
+        assert(!lastDamageWorld.load());
         controllerAllowed.store(true);
         Ctx battlePalette{};
         battlePalette.x[0] = base + 0x12000;
@@ -321,11 +457,18 @@ int main() {
         Put<uint32_t>(0x7100a0b378ULL, 7);
         Put<uint16_t>(ui + 0xc8 + 7 * 0x10, 16);
         assert(MonadoDpsArtShortcut(&battlePalette) == -1);
-        assert(artPalette == ui); // Real palette update opens the controller gate.
+        assert(!artPalette); // Target selected, Engage still available.
+        Put<uint32_t>(ui + 0x1c4, 1);
+        assert(MonadoDpsArtShortcut(&battlePalette) == -1);
+        assert(artPalette == ui); // Regular battle palette opens before the first hit.
         Ctx controllerSample{};
         controllerSample.x[29] = base + 0x16000;
         controllerSample.x[31] = base + 0x16100;
         Put<uint32_t>(base + 0x16120, 1);
+        Put<uint64_t>(base + 0x16108, PadLeft);
+        MonadoDpsController(&controllerSample);
+        assert(Guest<uint64_t>(base + 0x16108) == 0);
+        artInputs[0].pressedAt -= ArtHoldMs;
         Put<uint64_t>(base + 0x16108, PadLeft | y);
         MonadoDpsController(&controllerSample);
         assert(Guest<uint64_t>(base + 0x16108) == 0);
@@ -336,8 +479,19 @@ int main() {
         Put<uint64_t>(base + 0x1000 + 0x150, 0);
         Put<uint32_t>(ui + 0x54, 0x41);
         assert(MonadoDpsArtShortcut(&battlePalette) == -1 && !artPalette);
-        artShortcutsEnabled = false;
+        Put<uint32_t>(ui + 0x54, 1);
+        Put<uint32_t>(ui + 0x1c4, 0);
+        assert(MonadoDpsArtShortcut(&battlePalette) == -1 && !artPalette);
+        features.store(0);
+        Put<uint64_t>(base + 0x16108, PadLeft | y);
+        MonadoDpsController(&controllerSample);
+        assert(Guest<uint64_t>(base + 0x16108) == 0); // Turning off preserves suppression until release.
+        MonadoDpsController(&controllerSample);
+        Put<uint64_t>(base + 0x16108, PadLeft);
+        MonadoDpsController(&controllerSample);
+        assert(Guest<uint64_t>(base + 0x16108) == PadLeft);
         controllerAllowed.store(false);
+        features.store(previousFeatures);
         meter = savedMeter;
     }
 
@@ -542,5 +696,5 @@ int main() {
     assert(Snapshot().cooldowns[0].combos[1].state == ComboState::NeedsSetup);
     MonadoDpsObserveWorld(world + 0x10000);
     assert(!Snapshot().cooldowns[0].character);
-    std::puts("PASS: controller input, placement, visibility, damage stats, and companion recast snapshots");
+    std::puts("PASS: controller input, diamond layout, placement, visibility, damage stats, and companion recast snapshots");
 }

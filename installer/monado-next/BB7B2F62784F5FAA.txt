@@ -3,3 +3,6 @@
 
 [Show Combo Arts Cooldowns]
 40000000 00000000 00000000
+
+[Quick Arts]
+40000000 00000000 00000000

@@ -26,15 +26,19 @@ To upgrade, run the new installer with the game closed. For Monado Next, select 
 | Unlock and move | **F9**, then the arrow keys | Hold **L3 + R3**, then use the **D-pad** |
 | Lock and keep position | **F9** | **B / Cancel** |
 
-### Experimental D-pad Art shortcuts
+### Experimental Quick Arts
 
-With the game closed, add `DpadArts=1` under `[Controls]` in the game's meter settings file. Use `monado-dps.ini` for Monado Next or `xeno-dps.ini` for XC1DE NS2 Recomp. On Monado Next, enable **Show DPS Meter** in **F1 → Cheats**. The shortcuts use the meter's native combat detection.
+In Monado Next, enable **Quick Arts** under **F1 → Cheats**. In XC1DE NS2 Recomp, add `DpadArts=1` under `[Controls]` in `xeno-dps.ini` with the game closed. Quick Arts becomes available as soon as the regular battle palette opens after **Engage**.
 
 - Tap **D-pad Left** or **Right** to move the Art cursor one slot on release. **L** and **R** (**LB** and **RB** on Xbox) cycle targets normally.
 - Hold **D-pad Left** or **Right** to see a separate prompt above each Art on that side. Press the displayed button to use the corresponding Art. Releasing a hold without using an Art leaves the cursor in place. Prompts use the controller style and button mappings from the recomp's `controls.ini` at launch.
 - The prompts use local game artwork and fall back to text if that artwork is unavailable. Set an explicit controller style in XC1DE NS2 Recomp if its automatic device selection differs from the overlay.
 - Use the normal palette controls for the Talent Art. The shortcuts give priority to **ZL**, **ZR**, and D-pad Up and Down, and are limited to the regular combat palette.
-- Set `DpadArts=0` with the game closed to restore stock D-pad behavior.
+- Turn off **Quick Arts** in Monado Next, or set `DpadArts=0` in XC1DE NS2 Recomp with the game closed, to restore stock D-pad behavior.
+
+### Experimental two-diamond Arts palette
+
+To try the two-diamond layout, set `DiamondArts=1` under `[Controls]` in `monado-dps.ini` for Monado Next or `xeno-dps.ini` for XC1DE NS2 Recomp, then launch the game. The eight regular Arts form two diamonds around the Talent Art, including when the regular palette appears during a Chain Attack. Quick Arts prompts follow the new positions during regular combat. Use the game's standard Art selection controls during Chain Attacks. Set `DiamondArts=0` and relaunch to return to the horizontal row.
 
 The meter defaults to the bottom-left corner and remembers where you move it. It hides in menus and detected cutscenes. Temporarily hiding the meter keeps tracking active. When the game’s battle-end signal is unavailable, a long gap between damage events can split an encounter.
 

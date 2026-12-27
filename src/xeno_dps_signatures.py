@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Verified guest code shared by the Xenoblade DE 2.0.0 ports."""
 
+from struct import unpack_from
+
 from nxrecomp.nso import nso_info
 
 BUILD_ID = "bb7b2f62784f5faa1282aa5f5c61ef168763dcd7000000000000000000000000"
@@ -28,7 +30,31 @@ ART_PALETTE_EDIT = ART_PALETTE_ENTRY + """
     f_71002ce920(&cursor);
     wr32(palette + 0x50, 1);
   }"""
+ART_LAYOUT_ENTRY = "void f_71001fc840(Ctx *__restrict c) {"
+ART_LAYOUT_CALL = "  c->x[30] = 0x71001fcc58ULL; f_71001feae0(c);"
+ART_BACKDROP_COMPOSE = "L_71007a5c78: if (c->x[19] == 0) goto L_71007a5d6c;"
+ART_LAYOUT_EDITS = {
+    ART_LAYOUT_ENTRY: ART_LAYOUT_ENTRY + "\n  uint64_t xenoArtClips[9][4]{};",
+    ART_LAYOUT_CALL: "  MonadoDpsArtLayout(c, xenoArtClips, f_710079f600);\n" + ART_LAYOUT_CALL,
+    ART_BACKDROP_COMPOSE: (
+        "L_71007a5c78: MonadoDpsArtBackdrop(c);\n"
+        "  if (c->x[19] == 0) goto L_71007a5d6c;"
+    ),
+}
 GUEST_SIGNATURES = {
+    # Ordinary Art clip constructor, loop parameters and native position setter.
+    0x1fcb88: 'b44c00b094820991f5031faa1f2003d51f2003d51f2003d5f70f40f981825ef8e0c30291e2031f2af302158b76220391',
+    0x1fcc28: 'e80b40f9e11340f9e70300aa7ff200f9e00316aae20318aae30319aae4031aaae5031b2ae6031caae80300f9a3070094b582049194c2009176f200f9bf8228f1c1f9ff54',
+    0x79f600: '0820201e088c40f9e9079f1a2820201eea079f1a0005012d29010a2a0a2540b92a010033094540b90a2500b929011f32094500b9c0035fd6',
+    0x79e334: '800940bd602a03bd800d40bd602e03bd88fb1f36801140bd603203bd48fb1736801540bd603603bd801940bd603a03bdc8fa2736801d40bd603e03bd802140bd604203bd',
+    # Native animation track records, sampled translation and parent composition.
+    0x7a5a70: '086c42f9fb2100f0380440f9990d8052f40301aaf7031faa161940f9c9a20191c8aa0191e82700a9',
+    0x7a5c34: '99634079190200b4950a40f99ab300919c6300914803403989035fb88a4740b8e00316aaa202098b687b68f841c35f38a3020a8b00013fd6390700f15a070091a1feff54b30700b4600a40bd',
+    0x7a5d6c: 'c042c33cc84244f8c80a00f9c002803dc0c2c43cc082813cc082c53cc042823ca2835ff8e00b40f9990d8052',
+    # Native center-command selection and the accepted Engage command.
+    0x2d1ce4: '15c441b9f40301aabf02146bc0030054f30300aa14c401b921000094',
+    0x2d1da4: '68c641b9090500513f11007142070054',
+    0x2cfff0: '490090521f01096b8100005461009052e00313aa93090094',
     # The two native target-name callers and the renderer's localized-text lookup.
     0x2f4848: '9230fa97e1230079e1230091e00700f9e00314aa0da7fc97',
     0x2f4c54: '8f2ffa97e1330079e1430091e00b00f9f7430091e00314aa09a6fc97',
@@ -133,3 +159,15 @@ def verify_main(path, overrides=None):
         expected = bytes.fromhex(signature)
         if text["data"][address:address + len(expected)] != expected:
             raise ValueError(f"Xeno DPS hook conflict at main+0x{address:x} in {path}")
+    rodata, data = info["segments"][1:]
+    order_offset = 0xa0b378 - rodata["vaddr"]
+    if unpack_from("<9I", rodata["data"], order_offset) != (7, 5, 3, 1, 0, 2, 4, 6, 8):
+        raise ValueError(f"Unexpected native Art order in {path}")
+    clips_offset = 0xb91248 - data["vaddr"]
+    for slot in range(9):
+        clips = unpack_from("<6Q", data["data"], clips_offset + slot * 48)
+        for prefix, pointer in zip(("Arts", "Chance", "Recast", "Cursor"), clips):
+            name = f"{prefix}_{slot + 1:02}_mc".encode() + b"\0"
+            offset = pointer - rodata["vaddr"]
+            if offset < 0 or rodata["data"][offset:offset + len(name)] != name:
+                raise ValueError(f"Unexpected native Art clip {prefix} for slot {slot + 1} in {path}")
