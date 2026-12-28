@@ -40,6 +40,7 @@ def build_dll(target, zig, include, output, build_directory=None):
     body = ROOT / ('xeno_dps_meter.cpp' if (ROOT / 'xeno_dps_meter.cpp').is_file() else 'xeno_dps.cpp')
     files = [body, ROOT / 'xeno_payload.cpp', ROOT / 'xeno_hooks.h', ROOT / 'xeno_mod_api.h',
         ROOT / 'xeno_hook_contract.h', ROOT / 'xeno_hook_sites.def', ROOT / 'third_party/bcdec/bcdec.h',
+        ROOT / 'third_party/monado/key_prompts.h',
         *sorted((ROOT / 'third_party/nxrt').glob('*.h')), ROOT / 'third_party/nxrt/hooks.cpp', include / 'nxrecomp/ctx.h']
     identity = hashlib.sha256(json.dumps({'target': target, 'sources': [file_hash(p) for p in files]}, sort_keys=True).encode()).hexdigest()
     output.parent.mkdir(parents=True, exist_ok=True)

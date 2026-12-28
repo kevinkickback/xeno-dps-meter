@@ -31,6 +31,7 @@ FILES = (
     "src/xeno_hooks.h",
     "src/xeno_dll_build.py",
     "src/third_party/monado/prompts.py",
+    "src/third_party/monado/key_prompts.h",
     "src/third_party/monado/NOTICE.md",
     "src/xeno_mod_api.h",
     "src/xeno_loader.cpp",

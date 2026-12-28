@@ -21,6 +21,7 @@
 #define BCDEC_STATIC
 #define BCDEC_IMPLEMENTATION
 #include "third_party/bcdec/bcdec.h"
+#include "third_party/monado/key_prompts.h"
 
 namespace {
 constexpr unsigned MaxActors = 8;
@@ -1377,9 +1378,11 @@ LRESULT CALLBACK HudProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) 
     return 0;
 }
 
-enum class ArtPromptStyle { Switch, Xbox, PlayStation };
+enum class ArtPromptStyle { Switch, Xbox, PlayStation, Keyboard };
 
 ArtPromptStyle ControllerPromptStyle(std::wstring style) {
+    if (_wcsicmp(style.c_str(), L"keyboard") == 0 || _wcsicmp(style.c_str(), L"kbm") == 0)
+        return ArtPromptStyle::Keyboard;
     if (_wcsicmp(style.c_str(), L"xbox") == 0) return ArtPromptStyle::Xbox;
     for (const auto name : {L"playstation", L"ps", L"ps4", L"ps5", L"dualsense"}) {
         if (_wcsicmp(style.c_str(), name) == 0) return ArtPromptStyle::PlayStation;
@@ -1394,6 +1397,63 @@ struct ArtHintSettings {
     bool printedLabels = false;
     bool operator==(const ArtHintSettings&) const = default;
 };
+
+std::wstring InputWord(std::wstring value) {
+    const auto first=value.find_first_not_of(L" \t"),last=value.find_last_not_of(L" \t");
+    if(first==value.npos) return {};
+    value=value.substr(first,last-first+1);
+    std::transform(value.begin(),value.end(),value.begin(),[](wchar_t c){return std::towlower(c);});
+    return value;
+}
+
+std::array<std::wstring,4> KeyboardArtLabels(const wchar_t* ini,bool directions) {
+    std::vector<std::pair<std::wstring,std::wstring>> bindings;
+    wchar_t sections[16384]{};
+    bool configured=false;
+    GetPrivateProfileSectionNamesW(sections,std::size(sections),ini);
+    for(auto s=sections;*s;s+=std::wcslen(s)+1) if(_wcsnicmp(s,L"bindings.",9)==0) configured=true;
+    if(!configured) return directions ? std::array<std::wstring,4>{L"",L"@wheelup",L"@wheeldown",L""} :
+                                       std::array<std::wstring,4>{L"1",L"4",L"SPACE",L"E"};
+    // Battle bindings override shared bindings. Menu-only keys cannot activate
+    // Arts and must not appear as combat shortcuts.
+    for(const auto section:{L"bindings.all",L"bindings.play"}) {
+        wchar_t values[16384]{};
+        if(GetPrivateProfileSectionW(section,values,std::size(values),ini)>=std::size(values)-2) continue;
+        for(auto row=values;*row;row+=std::wcslen(row)+1) {
+            const std::wstring text=row; const auto at=text.find(L'=');
+            if(at==text.npos) continue;
+            const auto key=InputWord(text.substr(0,at));
+            auto value=text.substr(at+1); value=value.substr(0,value.find_first_of(L"#;"));
+            const auto action=InputWord(value);
+            auto entry=std::find_if(bindings.begin(),bindings.end(),[&](const auto& pair){return pair.first==key;});
+            if(entry==bindings.end()) bindings.emplace_back(key,action); else entry->second=action;
+        }
+    }
+    std::array<std::wstring,4> result{};
+    constexpr const wchar_t* faces[]{L"y",L"x",L"b",L"a"};
+    constexpr const wchar_t* arrows[]{L"left",L"up",L"down",L"right"};
+    for(const auto& [key,action]:bindings) {
+        if(action.find_first_of(L"@ +")!=action.npos) continue;
+        std::wstring fallback=action.starts_with(L"btn_")?action.substr(4):action==L"confirm"?L"a":action==L"back"?L"b":L"";
+        wchar_t mapped[96]{};
+        GetPrivateProfileStringW(L"switch",action.c_str(),fallback.c_str(),mapped,std::size(mapped),ini);
+        const std::wstring value=mapped;
+        auto target=InputWord(value.substr(0,value.find_first_of(L"#;")));
+        auto label=key;
+        constexpr std::pair<const wchar_t*,const wchar_t*> aliases[]{
+            {L"return",L"ENTER"},{L"escape",L"ESC"},{L"backspace",L"BACK"},
+            {L"left ctrl",L"CTRL"},{L"right ctrl",L"CTRL"},{L"left shift",L"SHIFT"},{L"right shift",L"SHIFT"},
+            {L"left alt",L"ALT"},{L"right alt",L"ALT"},
+            {L"mouse1",L"@mouse1"},{L"mouse2",L"@mouse2"},{L"mouse3",L"@mouse3"},
+            {L"wheelup",L"@wheelup"},{L"wheeldown",L"@wheeldown"},
+            {L"up",L"@up"},{L"down",L"@down"},{L"left",L"@left"},{L"right",L"@right"}};
+        std::transform(label.begin(),label.end(),label.begin(),[](wchar_t c){return std::towupper(c);});
+        for(const auto& [from,to]:aliases) if(key==from) {label=to;break;}
+        for(size_t i=0;i<result.size();++i)
+            if(result[i].empty() && target==(directions?arrows[i]:faces[i])) result[i]=label;
+    }
+    return result;
+}
 
 ArtHintSettings LoadArtHintSettings(const wchar_t* ini, bool directions = false,
     const wchar_t* promptIni = xc1dePort ? L"nxrt.ini" : nullptr) {
@@ -1419,6 +1479,10 @@ ArtHintSettings LoadArtHintSettings(const wchar_t* ini, bool directions = false,
     ArtHintSettings settings;
     settings.style = ControllerPromptStyle(style);
     settings.keepAspect = GetPrivateProfileIntW(L"display", L"keep_aspect", 1, ini) != 0;
+    if(settings.style==ArtPromptStyle::Keyboard) {
+        settings.labels=KeyboardArtLabels(ini,directions);
+        return settings;
+    }
     constexpr const wchar_t* keys[]{L"south", L"east", L"west", L"north",
         L"left_shoulder", L"right_shoulder", L"left_trigger", L"right_trigger",
         L"start", L"back", L"left_stick", L"right_stick", L"dpad_up", L"dpad_down", L"dpad_left", L"dpad_right"};
@@ -1455,16 +1519,16 @@ struct ArtGlyph {
     std::vector<uint32_t> pixels;
 };
 
-void TrimArtGlyph(ArtGlyph& glyph) {
+void TrimArtGlyph(ArtGlyph& glyph, unsigned alphaCutoff = 8, int padding = 4) {
     if (!glyph.side || glyph.pixels.size() != size_t(glyph.side * glyph.side)) return;
     int left = glyph.side, top = glyph.side, right = -1, bottom = -1;
     for (int y = 0; y < glyph.side; ++y) for (int x = 0; x < glyph.side; ++x)
-        if ((glyph.pixels[y * glyph.side + x] >> 24) > 8) {
+        if ((glyph.pixels[y * glyph.side + x] >> 24) > alphaCutoff) {
             left = (std::min)(left, x); top = (std::min)(top, y);
             right = (std::max)(right, x); bottom = (std::max)(bottom, y);
         }
     if (right < left) { glyph = {}; return; }
-    const int side = (std::min)(glyph.side, (std::max)(right - left + 1, bottom - top + 1) + 4);
+    const int side = (std::min)(glyph.side, (std::max)(right - left + 1, bottom - top + 1) + padding);
     left = (std::clamp)((left + right + 1 - side) / 2, 0, glyph.side - side);
     top = (std::clamp)((top + bottom + 1 - side) / 2, 0, glyph.side - side);
     std::vector<uint32_t> pixels(side * side);
@@ -1472,6 +1536,20 @@ void TrimArtGlyph(ArtGlyph& glyph) {
         std::copy_n(glyph.pixels.begin() + (top + y) * glyph.side + left, side, pixels.begin() + y * side);
     glyph.side = side;
     glyph.pixels = std::move(pixels);
+}
+
+void NormalizeArtFace(ArtGlyph& glyph,int padding) {
+    TrimArtGlyph(glyph,128,padding);
+    // Cropping the runtime's wide halo must not leave a translucent square.
+    // Feather only the circular outer edge; retain the native badge body.
+    for(int y=0;y<glyph.side;++y) for(int x=0;x<glyph.side;++x) {
+        const float dx=x+.5f-glyph.side*.5f,dy=y+.5f-glyph.side*.5f;
+        const float coverage=std::clamp(glyph.side*.5f-std::sqrt(dx*dx+dy*dy),0.f,1.f);
+        auto& pixel=glyph.pixels[y*glyph.side+x];
+        uint32_t result=0;
+        for(unsigned shift:{0U,8U,16U,24U}) result|=uint32_t(((pixel>>shift)&255)*coverage+.5f)<<shift;
+        pixel=result;
+    }
 }
 
 using ArtGlyphs = std::array<ArtGlyph, 4>;
@@ -1543,6 +1621,15 @@ bool HasArtGlyphs(const ArtGlyphs& glyphs) {
 }
 
 ArtGlyphs LoadArtGlyphs(const ArtHintSettings& settings, bool directions = false) {
+    if(settings.style==ArtPromptStyle::Keyboard) {
+        ArtGlyphs glyphs;
+        for(size_t i=0;i<glyphs.size();++i) if(!settings.labels[i].empty()) {
+            glyphs[i].side=96;
+            glyphs[i].pixels=monado_prompts::Paint(settings.labels[i]);
+            TrimArtGlyph(glyphs[i]);
+        }
+        return glyphs;
+    }
 #ifdef XENO_MONADO_PROMPT_PIXELS
     if (!xc1dePort && settings.style != ArtPromptStyle::Switch) {
         ArtGlyphs glyphs;
@@ -1587,7 +1674,9 @@ ArtGlyphs LoadArtGlyphs(const ArtHintSettings& settings, bool directions = false
                 for (size_t j = 0; j < glyphs[i].pixels.size(); ++j)
                     glyphs[i].pixels[j] = PremultipliedGlyphPixel(tile.data() + j * 4);
             }
-            for (auto& glyph : glyphs) TrimArtGlyph(glyph);
+            // The runtime's face textures include a broad translucent halo.
+            // Size the opaque badge body to match the D-pad badge diameter.
+            for (auto& glyph : glyphs) NormalizeArtFace(glyph,4);
             return glyphs;
         }
         // XC1DE's Xbox patch reorders original face cells. Look up the
@@ -1605,8 +1694,10 @@ ArtGlyphs LoadArtGlyphs(const ArtHintSettings& settings, bool directions = false
             if (direction != arrows.npos) cells[i] = dpad[direction];
         }
         auto glyphs = ReadArtAtlas(L"app/engine/xeno_dps_prompt_hud.wilay", cells);
-        if (HasArtGlyphs(glyphs)) return glyphs;
-        return ReadArtAtlas(L"romfs/menu/image/icon_button.wilay", cells);
+        if (!HasArtGlyphs(glyphs)) glyphs = ReadArtAtlas(L"romfs/menu/image/icon_button.wilay", cells);
+        if (!directions && settings.style != ArtPromptStyle::Switch)
+            for (auto& glyph : glyphs) NormalizeArtFace(glyph,2);
+        return glyphs;
     }
     auto mappedCells = logicalCells;
     if (directions) {
@@ -1781,7 +1872,7 @@ bool PaintArtGlyph(HWND hint, const RECT& position, const ArtGlyph& glyph, bool 
 bool ArtGlyphNeedsBacking(uint64_t bank, ArtPromptStyle style) {
     // Original Switch face glyphs have transparent letter cutouts. Over a
     // pale Art those cutouts disappear unless a dark surface sits beneath.
-    return bank == PadLeft || style == ArtPromptStyle::Switch;
+    return style != ArtPromptStyle::Keyboard && (bank == PadLeft || style == ArtPromptStyle::Switch);
 }
 
 void UpdateArtHints(std::array<HWND, 4>& hints, HWND owner, HINSTANCE instance, uint64_t bank,

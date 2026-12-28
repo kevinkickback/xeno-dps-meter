@@ -46,13 +46,20 @@ def main():
     sys.path.insert(0, str(root / 'src'))
     from xeno_dll_build import monado_prompts
     prompts = monado_prompts(destination)
-    for name in ('dps-check', 'xc1de-payload-check', 'arts-glyph-check', 'monado-glyph-check', 'hooks-check', 'hooks-recomp-check'):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('native_keyboard_painter',root / 'src/third_party/monado/prompts.py')
+    painter = importlib.util.module_from_spec(spec); spec.loader.exec_module(painter)
+    with (engine / 'xeno_keyboard_reference.rgba').open('wb') as reference:
+        for label in ('SPACE','E','@mouse1','@wheelup','@up','CTRL','7','@mouse2','@mouse3'):
+            reference.write(bytes(c for p in painter.icon('keyboard',label,96,96) for c in p))
+    for name in ('dps-check', 'xc1de-payload-check', 'arts-glyph-check', 'monado-glyph-check', 'keyboard-glyph-check', 'keyboard-recomp-check', 'hooks-check', 'hooks-recomp-check'):
         executable = destination / (name + '.exe')
+        source = {'hooks-recomp-check':'hooks-check','keyboard-recomp-check':'keyboard-glyph-check'}.get(name,name)
         subprocess.run([str(zig), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++20',
                         '-O1', '-UNDEBUG', '-fno-exceptions', '-fno-rtti', '-I' + str(include),
                         '-I' + str(root / 'src/third_party'), *(['-include', str(prompts)] if name == 'monado-glyph-check' else []),
-                        *(['-DXENO_DPS_XC1DE'] if name == 'hooks-recomp-check' else []),
-                        str(root / 'tests' / (('hooks-check' if name == 'hooks-recomp-check' else name) + '.cpp')), '-luser32', '-lgdi32', '-o', str(executable)],
+                        *(['-DXENO_DPS_XC1DE'] if name in ('hooks-recomp-check','keyboard-recomp-check') else []),
+                        str(root / 'tests' / (source + '.cpp')), '-luser32', '-lgdi32', '-o', str(executable)],
                        cwd=root, env=env, check=True)
         subprocess.run([str(executable)], cwd=fixture, check=True)
     subprocess.run([str(install / 'app/tools/python/python.exe'), '-B', str(root / 'tools/check_hook_build.py'), '--install', str(install)],

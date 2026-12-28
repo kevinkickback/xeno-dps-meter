@@ -18,6 +18,25 @@ int main() {
             std::array<std::wstring,4>{L"X",L"Y",L"A",L"B"};
         ArtHintSettings directions; directions.style = style; directions.labels = {L"←",L"↑",L"↓",L"→"};
         const auto dpad = LoadArtGlyphs(directions, true);
+        const auto faceGlyphs=LoadArtGlyphs(faces);
+        for(const int side:{22,44}) {
+            const auto visible=[&](const ArtGlyph& glyph,bool backing) {
+                int left=side,top=side,right=-1,bottom=-1;
+                for(int y=0;y<side;++y) for(int x=0;x<side;++x)
+                    if((RenderArtGlyphPixel(glyph,x,y,side,backing)>>24)>128) {
+                        left=(std::min)(left,x);right=(std::max)(right,x);
+                        top=(std::min)(top,y);bottom=(std::max)(bottom,y);
+                    }
+                return SIZE{right-left+1,bottom-top+1};
+            };
+            for(int i=0;i<4;++i) {
+                const auto face=visible(faceGlyphs[i],ArtGlyphNeedsBacking(PadRight,style));
+                const auto direction=visible(dpad[i],true);
+                // At 720p, area filtering can round each edge by a pixel.
+                const int tolerance=side==22?2:1;
+                assert(std::abs(face.cx-direction.cx)<=tolerance && std::abs(face.cy-direction.cy)<=tolerance);
+            }
+        }
         for (const auto& glyph : dpad) for (const int side : {22, 44}) {
             size_t dark = 0;
             for (int y = 0; y < side; ++y) for (int x = 0; x < side; ++x) {

@@ -186,6 +186,7 @@ def main():
             setup.write_bytes(live)
             deploy.uninstall(run)
             assert setup.read_bytes() == stock and not (run / 'xeno-combat-tools.dll').exists()
+            assert not (run / 'app/engine/third_party/monado').exists()
             assert not (run / 'xeno-combat-tools.dll.sha256').exists()
             assert not (backup / 'xc1de_boot.exe').exists()  # Never call a modded EXE stock.
             assert other.read_bytes() == b'keep'

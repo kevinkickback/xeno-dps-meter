@@ -183,7 +183,7 @@ def cleanup(root, target):
         safe(root, root / name).unlink(missing_ok=True)
     if target == 'recomp':
         engine = root / 'app/engine'
-        for folder in (engine / 'third_party/nxrt', engine / 'third_party/bcdec'):
+        for folder in (engine / 'third_party/nxrt', engine / 'third_party/bcdec', engine / 'third_party/monado'):
             empty_dirs(root, folder)
         try:
             (engine / 'third_party').rmdir()

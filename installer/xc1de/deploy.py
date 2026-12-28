@@ -23,7 +23,7 @@ PORT_FILES = ("xeno_dps_port.py", "xeno_dps_signatures.py", "xeno_dps_meter.cpp"
               "xeno_dps_prompt_hud.wilay", "xeno_dps_prompt_ps.rgba",
               "xeno_hook_build.py", "xeno_hook_sites.def", "xeno_hook_words.json", "xeno_hooks.h",
               "third_party/nxrt/hooks.h", "third_party/nxrt/hooks.cpp", "third_party/nxrt/abi.h",
-              "third_party/nxrt/log.h", "third_party/nxrt/NOTICE.md",
+              "third_party/nxrt/log.h", "third_party/nxrt/NOTICE.md", "third_party/monado/key_prompts.h",
               "xeno_dll_build.py", "xeno_loader.cpp", "xeno_payload.cpp", "xeno_mod_api.h", "xeno_hook_contract.h")
 BCDEC = Path("third_party/bcdec/bcdec.h")
 PROMPT_RUNTIME_HASH = "0602eff77496d3dff20cc02dcf5063bc096dc109c8f4343744d0e6afabee6164"
