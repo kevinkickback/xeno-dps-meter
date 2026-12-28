@@ -132,7 +132,7 @@ def prepare_sites(main, stock_lift, stock_sites, work, target, game):
                           for p in lift.glob('*.h'))
     sources = {p.stem: p for p in lift.glob('*.cpp') if headers_changed or not (stock_lift / p.name).is_file()
                or p.read_bytes() != (stock_lift / p.name).read_bytes()}
-    print(f'Native hooks: {len(sources)} generated objects need compiling; stock sources unchanged', flush=True)
+    print(f'Native hooks: {len(sources)} hook objects required; stock sources unchanged', flush=True)
     return lift, sources
 
 

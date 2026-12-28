@@ -516,7 +516,7 @@ def install_loadable(install, mod_only=False):
         if mod_only and not compatible:
             raise ValueError('Installed loader/sites differ; a one-time game relink is required.')
         if not compatible:
-            xeno_files.progress(40, 'Building the first-time game loader; this can take a few minutes')
+            xeno_files.progress(40, 'Preparing the game loader')
             rebuild(install, install / 'app/engine/xc1de_setup.py')
         else:
             xeno_files.progress(80, 'Existing loader is compatible; keeping the executable')

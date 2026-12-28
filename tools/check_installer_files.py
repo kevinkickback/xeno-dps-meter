@@ -50,6 +50,8 @@ def main():
             'xeno-dps-status.tsv', 'xeno-loader-status.tsv', 'xeno-art-debug.tsv',
             'build/xeno-dps/objects.rsp', 'build/xeno-dps/c_0000.o',
             'build/xeno-dps/native-0123456789abcdef/complete.json',
+            'build/xeno-dps/native-0123456789abcdef/compiled.json',
+            'build/xeno-dps/native-0123456789abcdef/compiled.json.tmp',
             'build/xeno-dps/native-0123456789abcdef/lift/c_0000.cpp',
             'build/xeno-dps/native-0123456789abcdef/lift/funcs.h',
             'build/xeno-dps/payload-candidate/zig-local/o/key/object.o',
