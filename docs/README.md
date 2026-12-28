@@ -28,11 +28,13 @@ To upgrade, run the new installer with the game closed. For Monado Next, select 
 
 ### Experimental two-diamond Arts palette
 
-To try the two-diamond layout, set `DiamondArts=1` under `[Controls]` in `monado-dps.ini` for Monado Next or `xeno-dps.ini` for XC1DE NS2 Recomp, then launch the game. The eight regular Arts form two diamonds around the Talent Art, including when the regular palette appears during a Chain Attack. Quick Arts prompts follow the new positions during regular combat. Use the game's standard Art selection controls during Chain Attacks. Set `DiamondArts=0` and relaunch to return to the horizontal row.
+On Monado Next, **F1 → Cheats → Xeno Combat Tools → Quick Arts** enables the diamond layout and direct controls together. Turning it off restores the stock row, input and prompts during gameplay. On XC1DE NS2 Recomp, set `DiamondArts=1` under `[Controls]` in `xeno-dps.ini` to enable the layout. The eight regular Arts form two diamonds around the Talent Art, including when the regular palette appears during a Chain Attack. Quick Arts prompts follow the new positions during regular combat. Use the game's standard Art selection controls during Chain Attacks. On recomp, set `DiamondArts=0` and relaunch to return to the horizontal row.
 
 ### Experimental direct diamond controls
 
-This branch adds immediate shortcuts for all eight regular Arts. With the game closed, add this to `xeno-dps.ini` (XC1DE NS2 Recomp) or `monado-dps.ini` (Monado Next):
+This branch adds immediate shortcuts for all eight regular Arts. On Monado Next, enable **Quick Arts** under **F1 → Cheats → Xeno Combat Tools**. That single toggle controls the diamond layout, mapped prompts and direct input together; no INI control settings are needed.
+
+For XC1DE NS2 Recomp, these settings are available in `xeno-dps.ini` with the game closed:
 
 ```ini
 [Controls]
@@ -40,7 +42,7 @@ DirectArts=1
 DiamondArts=1
 ```
 
-On Monado Next, also enable **Quick Arts** under **F1 → Cheats**. XC1DE enables the shortcuts from `DirectArts=1` alone. Direct controls are the only shortcut mode on this branch and default on. The diamond layout also defaults on when `DiamondArts` is omitted; an explicit `DiamondArts=0` keeps the row.
+XC1DE enables the shortcuts from `DirectArts=1` alone. Direct controls are the only shortcut mode on this branch and default on. The diamond layout also defaults on when `DiamondArts` is omitted; an explicit `DiamondArts=0` keeps the row.
 
 | Position in diamond | Left diamond | Right diamond (Switch / Xbox) |
 |---|---|---|
@@ -59,7 +61,7 @@ Hold **LT+RT / ZL+ZR** during regular combat to focus the central Talent Art wit
 
 Regular Art shortcuts become available when native Engage sets the player battle-focus flag, including the approach before the first attack and while a secondary center action is selected; native target/range/cooldown validation still decides execution. Quest-result popups automatically release all shortcut buttons and hide the overlay/prompts while opening, visible, or closing, then restore direct controls.
 
-Talent/Monado execution and selection use the native palette through the held chord. Chain Attacks, visions, and Future Connected retain the existing implementation's restrictions. Timing circles, visible ally B prompts, and quest-result popups have the input guards described above. **Runtime validation of contextual prompt priority and all characters is still required.** Set `DirectArts=0` and relaunch to restore stock input. Set `DiamondArts=0` as well to restore the row.
+Talent/Monado execution and selection use the native palette through the held chord. Chain Attacks, visions, and Future Connected retain the existing implementation's restrictions. Timing circles, visible ally B prompts, and quest-result popups have the input guards described above. **Runtime validation of contextual prompt priority and all characters is still required.** On Monado Next, turn off **Quick Arts** to restore stock controls and layout together. On recomp, set `DirectArts=0` and relaunch to restore stock input; set `DiamondArts=0` as well to restore the row.
 
 See [the XC3 comparison and validation notes](direct-arts.md) for the implementation scope and remaining checks.
 

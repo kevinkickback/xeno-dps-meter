@@ -4,7 +4,7 @@ Branch: `feature/xc3-diamond-direct-arts`. This branch provides eight immediate 
 
 ## Controls and native presentation
 
-`DirectArts=1` and `DiamondArts=1` are the defaults under `[Controls]` in `xeno-dps.ini` (recomp) or `monado-dps.ini` (Monado Next). Monado Next also requires **Quick Arts** in the active profile's F1 cheat list. Both diamonds show mapped button prompts using the installed game's artwork, placed slightly over the Art icons. Missing artwork falls back to text.
+Monado Next uses **F1 → Cheats → Xeno Combat Tools → Quick Arts** as the single switch for direct controls, mapped prompts and diamond layout; recomp INI control overrides are ignored on Monado. Turning the toggle off restores the stock row and native input. Recomp retains `DirectArts=1` and `DiamondArts=1` as defaults in `xeno-dps.ini`. Both diamonds show mapped button prompts using the installed game's artwork, placed slightly over the Art icons. Missing artwork falls back to text.
 
 The left diamond uses D-pad Left/Up/Down/Right. The right diamond uses the corresponding face-button positions. Equipment changes follow the native visual-to-slot table. The individual D-pad glyph cells are 24/22/23/25, respectively; combined-direction glyphs are unsuitable for Up and Down.
 
@@ -13,6 +13,8 @@ Either trigger alone releases direct controls for the native modifier controls. 
 Timing circles and quest-result popups hand off all shortcut buttons and hide prompts. A live, visible native B interaction prompt reserves only the B shortcut, leaving the other seven usable. Proximity to an ally alone does not reserve B. Native target cycling remains unchanged.
 
 ## Native integration
+
+The constructor captures the four clips per Art even while Quick Arts is off. The palette update refreshes their additional translation when the toggle changes, after checking that the live view still owns the captured Command_mc object. Native `0x79F600` sets this translation, so disabling writes zero rather than subtracting previous offsets. Backdrop animation composition uses the same feature gate. Repeated frames do not accumulate offsets or repeat the transition. The profile selection is polled every 250 ms.
 
 Direct input selects a visual slot, refreshes the cursor and submits one native confirm. The game retains cooldown, range, target, queue, damage and animation validation. Held buttons do not repeat. Ambiguous shortcut chords, palette changes, stale requests and focus transitions cancel requests. Ordinary requests expire after 120 ms; the navigation-only center request allows 750 ms to survive camera-lock release.
 

@@ -44,6 +44,7 @@ void MonadoDpsEnemyName(Ctx*);
 void MonadoDpsTrialShop(bool);
 int MonadoDpsArtShortcut(Ctx*);
 void MonadoDpsArtLayout(Ctx*, uint64_t (&)[9][4], void (*)(Ctx*));
+void MonadoDpsArtRefresh(Ctx*, void (*)(Ctx*));
 void MonadoDpsArtBackdrop(Ctx*);
 void MonadoDpsQte(Ctx*, bool);
 void MonadoDpsQteView(Ctx*);

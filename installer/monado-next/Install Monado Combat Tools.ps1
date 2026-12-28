@@ -13,7 +13,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $release = '0.3.1'
-$payloadRevision = 5
+$payloadRevision = 6
 $launcherSettings = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Monado Next/launcher.json'
 if (Test-Path -LiteralPath $launcherSettings -PathType Leaf) {
     $launcherSettings = Get-Content -LiteralPath $launcherSettings -Raw | ConvertFrom-Json

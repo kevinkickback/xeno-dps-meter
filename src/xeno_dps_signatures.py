@@ -21,6 +21,7 @@ for address, opening in ((0x3d0320, "true"), (0x3d0520, "false")):
     TRIAL_SHOP_EDITS[entry] = entry + f"\n  MonadoDpsTrialShop({opening});"
 ART_PALETTE_ENTRY = "void f_71002cf520(Ctx *__restrict c) {"
 ART_PALETTE_EDIT = ART_PALETTE_ENTRY + """
+  MonadoDpsArtRefresh(c, f_710079f600);
   if (const int slot = MonadoDpsArtShortcut(c); slot >= 0) {
     const uint64_t palette = c->x[0];
     const int selected = slot == 9 ? 4 : slot;

@@ -181,7 +181,7 @@ unsigned ProfileFeatures() {
         HasLine(selected, CooldownToggle) || HasLine(selected, "Xeno Combat Tools\tShow AI Art Cooldown");
     return (HasLine(selected, legacy ? "Party DPS\tShow Party DPS" : DpsToggle) ? DamageFeature : 0) |
         (cooldowns ? CooldownFeature : 0) |
-        (!legacy && directArtsRequested && HasLine(selected, QuickArtsToggle) ? QuickArtsFeature : 0);
+        (!legacy && HasLine(selected, QuickArtsToggle) ? QuickArtsFeature : 0);
 }
 
 void SetFeatures(unsigned enabled) {
@@ -2079,8 +2079,57 @@ void MonadoDpsController(Ctx* context) {
         WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(state + 8), &filtered, sizeof(filtered), nullptr);
 }
 
+bool DiamondArtsEnabled() {
+    return standalone || xc1dePort ? diamondArtsRequested :
+        (features.load(std::memory_order_relaxed) & QuickArtsFeature) != 0;
+}
+
+struct ArtLayoutState {
+    uint64_t owner = 0;
+    uint64_t clips[9][4]{};
+    bool ready = false, applied = false;
+} artLayout;
+
+void ApplyArtLayout(Ctx* context, void (*translate)(Ctx*)) {
+    const bool diamond = DiamondArtsEnabled();
+    if (!artLayout.ready || diamond == artLayout.applied) return;
+    std::array<uint32_t, 9> order{};
+    uint16_t seen = 0;
+    for (size_t slot = 0; slot < order.size(); ++slot) {
+        const auto index = order[slot] = Guest<uint32_t>(NativeArtOrder + slot * sizeof(uint32_t));
+        if (index >= order.size() || (seen & (1U << index)) || (slot == 4) != (index == 0)) return;
+        seen |= 1U << index;
+        if (index)
+            for (const auto clip : artLayout.clips[index])
+                if (!Guest<uint64_t>(clip + 0x118)) return;
+    }
+    constexpr float designScale = 1920.0f / 1280.0f;
+    Ctx move = *context;
+    for (size_t slot = 0; slot < order.size(); ++slot) {
+        if (slot == 4) continue;
+        const auto from = ArtSlotPosition(static_cast<int>(slot), false);
+        const auto to = ArtSlotPosition(static_cast<int>(slot), diamond);
+        for (const auto clip : artLayout.clips[order[slot]]) {
+            move.x[0] = clip;
+            // 79F600 sets the additional translation; zero restores native position.
+            move.v[0].f[0] = static_cast<float>(to.x - from.x) * designScale;
+            move.v[1].f[0] = static_cast<float>(to.y - from.y) * designScale;
+            translate(&move);
+        }
+    }
+    artLayout.applied = diamond;
+    diamondArtsApplied.store(diamond, std::memory_order_relaxed);
+}
+
+void MonadoDpsArtRefresh(Ctx* context, void (*translate)(Ctx*)) {
+    const auto view = Guest<uint64_t>(Guest<uint64_t>(context->x[0] + 0x28) + 8);
+    // The live view's Command_mc object must still own the captured clips.
+    if (!artLayout.owner || Guest<uint64_t>(view + 0xfe8) != artLayout.owner) return;
+    ApplyArtLayout(context, translate);
+}
+
 void MonadoDpsArtBackdrop(Ctx* context) {
-    if (!diamondArtsRequested) return;
+    if (!DiamondArtsEnabled()) return;
 
     // Command_mc evaluates 43 tracks. Its eight empty-slot anchors are every
     // fourth entry, with three child shapes that inherit each anchor.
@@ -2118,50 +2167,24 @@ void MonadoDpsArtBackdrop(Ctx* context) {
 }
 
 void MonadoDpsArtLayout(Ctx* context, uint64_t (&clips)[9][4], void (*translate)(Ctx*)) {
-    if (!diamondArtsRequested) return;
-
-    // The normal palette constructor visits nine slots, with the Talent Art
-    // first. The clip arguments are Art, Chance, Recast and Cursor parents.
+    // Capture native clips even with Quick Arts off so its live toggle can
+    // reposition an existing palette without reconstructing the UI.
     constexpr uint64_t slotStride = 0x120;
     const auto offset = context->x[21];
     if (offset % slotStride || offset / slotStride >= 9) return;
     const auto nativeSlot = offset / slotStride;
     if (!nativeSlot) {
+        artLayout = {};
+        artLayout.owner = context->x[23];
         diamondArtsApplied.store(false, std::memory_order_relaxed);
         return;
     }
     std::copy_n(context->x + 1, 4, clips[nativeSlot]);
     if (nativeSlot != 8) return;
-
-    std::array<uint32_t, 9> order{};
-    uint16_t seen = 0;
-    for (size_t slot = 0; slot < order.size(); ++slot) {
-        order[slot] = Guest<uint32_t>(NativeArtOrder + slot * sizeof(uint32_t));
-        const auto index = order[slot];
-        if (index >= order.size() || (seen & (1U << index)) || (slot == 4) != (index == 0)) return;
-        seen |= 1U << index;
-        // Verify the transform of every side clip before moving any of them.
-        if (index)
-            for (const auto clip : clips[index])
-                if (!Guest<uint64_t>(clip + 0x118)) return;
-    }
-
-    // Clip translation operates in the 1920-wide design space. ArtSlotPosition
-    // is shared with the Quick Arts overlay in 1280-wide HUD coordinates.
-    constexpr float designScale = 1920.0f / 1280.0f;
-    Ctx move = *context;
-    for (size_t slot = 0; slot < order.size(); ++slot) {
-        if (slot == 4) continue;
-        const auto from = ArtSlotPosition(static_cast<int>(slot), false);
-        const auto to = ArtSlotPosition(static_cast<int>(slot), true);
-        for (const auto clip : clips[order[slot]]) {
-            move.x[0] = clip;
-            move.v[0].f[0] = static_cast<float>(to.x - from.x) * designScale;
-            move.v[1].f[0] = static_cast<float>(to.y - from.y) * designScale;
-            translate(&move);
-        }
-    }
-    diamondArtsApplied.store(true, std::memory_order_relaxed);
+    for (size_t slot = 0; slot < 9; ++slot)
+        std::copy_n(clips[slot], 4, artLayout.clips[slot]);
+    artLayout.ready = true;
+    ApplyArtLayout(context, translate);
 }
 
 int MonadoDpsArtShortcut(Ctx* context) {
@@ -2214,7 +2237,7 @@ void MonadoDpsStart() {
     trace = GetEnvironmentVariableA("MONADO_DPS_TRACE", value, sizeof(value)) != 0 && value[0] == '1';
     const auto length = GetFullPathNameW(MeterSettings, MAX_PATH, settingsFile, nullptr);
     if (!length || length >= MAX_PATH) settingsFile[0] = 0;
-    if (settingsFile[0]) {
+    if (settingsFile[0] && (standalone || xc1dePort)) {
         directArtsRequested = GetPrivateProfileIntW(L"Controls", L"DirectArts", 1, settingsFile) == 1;
         diamondArtsRequested = GetPrivateProfileIntW(L"Controls", L"DiamondArts", directArtsRequested ? 1 : 0, settingsFile) == 1;
     }

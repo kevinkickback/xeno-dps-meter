@@ -5,7 +5,7 @@
 Run **Install Xeno Combat Tools.cmd** with Monado Next 0.1.7 closed and its Switch 2 Edition 2.0.0 game already built. The installer relinks the executable with the local lifted game objects, verifies the original build, and imports the **Xeno Combat Tools** package into the active custom profile. If the launcher is set to **Vanilla**, the installer creates a **DPS Meter** profile that can be selected in **Mods & cheats**.
 
 1. In Monado Next, select the profile containing **Xeno Combat Tools**. Leave the package checked under **Mods & cheats → Installed packages**, then click **Play game**.
-2. Open **F1 → Cheats** and enable **Show DPS Meter**, **Show Combo Arts Cooldowns**, or **Quick Arts** independently. They start off on a fresh install. The **Vanilla** profile leaves tracking off.
+2. Open **F1 → Cheats → Xeno Combat Tools** and enable **Show DPS Meter**, **Show Combo Arts Cooldowns**, or **Quick Arts** independently. **Quick Arts** bundles the diamond palette, mapped prompts and direct Art controls into one live toggle; turning it off restores the stock layout and controls. No separate Art INI settings are needed on Monado Next. The toggles start off on a fresh install. The **Vanilla** profile leaves tracking off.
 3. Run **Uninstall Xeno Combat Tools.cmd** to restore the original EXE and its launcher hook marker. The backup is under `Game files/monado-data/party-dps`.
 
 In **Installed packages**, the **Xeno Combat Tools** checkbox controls whether the package loads the next time you play. The indented entries show the profile's saved settings. Use F1 to change them.

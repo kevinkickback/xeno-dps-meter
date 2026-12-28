@@ -31,7 +31,9 @@ int main() {
     std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tShow DPS Meter\n";
     assert(ProfileFeatures() == (DamageFeature | CooldownFeature));
     std::ofstream(selector) << "Xeno Combat Tools\tQuick Arts\n";
+    directArtsRequested = false; // Monado uses one profile toggle, independent of recomp INI settings.
     assert(ProfileFeatures() == QuickArtsFeature);
+    directArtsRequested = true;
     std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tShow DPS Meter\n";
     assert(ProfileFeatures() == (QuickArtsFeature | DamageFeature));
     std::ofstream(disabledMods) << "Xeno Combat Tools\n";
@@ -450,6 +452,7 @@ int main() {
         const auto constructPalette = [&](bool missingCursor) {
             uint64_t clips[9][4]{};
             Ctx args{};
+            args.x[23] = base + 0x18800;
             for (int slot = 0; slot < 9; ++slot) {
                 args.x[21] = slot * 0x120;
                 for (int part = 0; part < 4; ++part) {
@@ -475,6 +478,42 @@ int main() {
             assert(moves[i].clip == clipBase + (slot * 4 + i % 4) * 0x200);
             assert(moves[i].x == dxByNativeSlot[slot] && moves[i].y == dyByNativeSlot[slot]);
         }
+        // Monado's one live profile toggle owns both layout and direct controls.
+        const auto priorFeatures = features.load();
+        standalone = false;
+        const auto livePalette = base + 0x10000;
+        const auto wrapper = base + 0x11000;
+        const auto view = base + 0x12000;
+        Put(livePalette + 0x28, wrapper);
+        Put(wrapper + 8, view);
+        Put(view + 0xfe8, artLayout.owner);
+        Ctx refresh{}; refresh.x[0] = livePalette;
+        features = 0;
+        moves.clear();
+        MonadoDpsArtRefresh(&refresh, translate);
+        assert(moves.size() == 32 && !diamondArtsApplied);
+        for (const auto& move : moves) assert(move.x == 0 && move.y == 0);
+        MonadoDpsArtRefresh(&refresh, translate);
+        assert(moves.size() == 32); // No repeated writes while disabled.
+        features = QuickArtsFeature;
+        diamondArtsRequested = false; // Monado ignores recomp-only layout overrides.
+        moves.clear();
+        MonadoDpsArtRefresh(&refresh, translate);
+        assert(moves.size() == 32 && diamondArtsApplied);
+        assert(refresh.x[0] == livePalette);
+        features = 0;
+        Put<uint64_t>(view + 0xfe8, artLayout.owner + 8);
+        moves.clear();
+        MonadoDpsArtRefresh(&refresh, translate);
+        assert(moves.empty()); // Never touch clips belonging to another view.
+        constructPalette(false); // Constructing with the profile toggle off stays stock.
+        assert(moves.empty() && !diamondArtsApplied);
+        Put(view + 0xfe8, artLayout.owner);
+        features = QuickArtsFeature;
+        MonadoDpsArtRefresh(&refresh, translate);
+        assert(moves.size() == 32 && diamondArtsApplied);
+        features = priorFeatures;
+        standalone = true;
         diamondArtsRequested = false;
         diamondArtsApplied = false;
     }
