@@ -60,3 +60,5 @@ Gameplay acceptance remains necessary: all eight Arts, both trigger orders and c
 Compatible recomp updates track the loader ABI and hook contract independently of Python helper changes. Verified older four-part fingerprint records remain compatible when the loader contract and executable hash match. DLL-only updates retain rollback copies of mod files without duplicating the large unchanged game executable.
 
 Monado prompt vectors are rendered into the DLL at build time from its GPL prompt painter (`src/third_party/monado`); there are no additional installed glyph files. Badge style/mapping changes are checked during play.
+
+Control-test glyph extraction runs in a short-lived subprocess so the runtime and its media dependencies are released before compilation and test execution continue.

@@ -1778,6 +1778,12 @@ bool PaintArtGlyph(HWND hint, const RECT& position, const ArtGlyph& glyph, bool 
     return painted;
 }
 
+bool ArtGlyphNeedsBacking(uint64_t bank, ArtPromptStyle style) {
+    // Original Switch face glyphs have transparent letter cutouts. Over a
+    // pale Art those cutouts disappear unless a dark surface sits beneath.
+    return bank == PadLeft || style == ArtPromptStyle::Switch;
+}
+
 void UpdateArtHints(std::array<HWND, 4>& hints, HWND owner, HINSTANCE instance, uint64_t bank,
                     const ArtHintSettings& settings, const ArtGlyphs& glyphs) {
     RECT area{};
@@ -1804,7 +1810,7 @@ void UpdateArtHints(std::array<HWND, 4>& hints, HWND owner, HINSTANCE instance, 
         RECT current{};
         if (IsWindowVisible(hint) && GetWindowRect(hint, &current) && EqualRect(&current, &position)) continue;
         if (glyph.side) {
-            if (PaintArtGlyph(hint, position, glyph, bank == PadLeft)) ShowWindow(hint, SW_SHOWNOACTIVATE);
+            if (PaintArtGlyph(hint, position, glyph, ArtGlyphNeedsBacking(bank, settings.style))) ShowWindow(hint, SW_SHOWNOACTIVATE);
         } else {
             SetWindowPos(hint, HWND_TOP, position.left, position.top, position.right - position.left,
                 position.bottom - position.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);

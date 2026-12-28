@@ -4,7 +4,31 @@
 #error Assertions must be enabled
 #endif
 int main() {
+    ArtHintSettings stock;
+    stock.labels = {L"Y",L"X",L"B",L"A"};
+    assert(ArtGlyphNeedsBacking(PadRight, stock.style));
+    for (const auto& glyph : LoadArtGlyphs(stock)) {
+        assert(glyph.side > 16);
+        for (const int side : {22,44}) {
+            size_t letterCutouts=0;
+            for (int y=0;y<side;++y) for (int x=0;x<side;++x) {
+                const auto raw=RenderArtGlyphPixel(glyph,x,y,side,false);
+                const auto backed=RenderArtGlyphPixel(glyph,x,y,side,true);
+                if ((raw>>24)==255) assert(raw==backed);
+                const float dx=x+.5f-side*.5f,dy=y+.5f-side*.5f;
+                // Transparent letter strokes at the center must become dark,
+                // opaque strokes even when the underlying Art is white.
+                if (dx*dx+dy*dy < side*side*.06f && (raw>>24)<32) {
+                    assert((backed>>24)>220 && (backed&255)<90 && ((backed>>16)&255)<90);
+                    ++letterCutouts;
+                }
+            }
+            assert(letterCutouts > size_t(side*side/100));
+        }
+    }
     ArtHintSettings xbox; xbox.style = ArtPromptStyle::Xbox;
+    assert(!ArtGlyphNeedsBacking(PadRight,xbox.style));
+    assert(ArtGlyphNeedsBacking(PadLeft,xbox.style));
     xbox.labels = {L"Y", L"X", L"B", L"A"};
     auto ps = xbox; ps.style = ArtPromptStyle::PlayStation;
     ps.labels = {L"△", L"□", L"○", L"×"};

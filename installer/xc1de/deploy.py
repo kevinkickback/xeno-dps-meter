@@ -298,6 +298,19 @@ def rebuild(install, setup):
         raise ValueError("The runtime changed during the rebuild.")
 
 
+def restore_runtime_copy(stock):
+    # Setup normally refreshes media DLLs even when byte-identical. A loaded
+    # dependency cannot be overwritten on Windows; removal needs no refresh
+    # for matching files. Keep the normal repair for missing/different files.
+    return replace_once(stock, COPY_DLL, COPY_DLL.replace('    for dll in cur_paths:\n', '''    for dll in cur_paths:
+        if dll.name.lower() == "xc1de_rt.dll":
+            continue
+        destination = Path(install) / dll.name
+        if destination.is_file() and dll.read_bytes() == destination.read_bytes():
+            continue
+'''))
+
+
 def uninstall(install):
     xeno_files.progress(10, 'Checking the installed Combat Tools files')
     engine = install / "app/engine"
@@ -333,8 +346,7 @@ def uninstall(install):
 
     # Relink the current cheat selection using the original setup logic. The
     # temporary copy excludes the DLL copy and installs the new EXE atomically.
-    restore = replace_once(stock.decode("utf-8").replace("\r\n", "\n"), COPY_DLL, COPY_DLL.replace(
-        "    for dll in cur_paths:\n", '    for dll in cur_paths:\n        if dll.name.lower() == "xc1de_rt.dll":\n            continue\n'))
+    restore = restore_runtime_copy(stock.decode("utf-8").replace("\r\n", "\n"))
     restore = replace_once(restore, STOCK_LINK, '''    candidate = install / "build/xeno-dps-stock.candidate.exe"
     argv[-1] = str(candidate)
     if r.run(argv) != 0:
@@ -399,8 +411,7 @@ def legacy_install(install):
 def restore_prior_stock(install):
     stock = stock_setup(install)
     save_setup_backup(install, stock, (install / 'app/engine/xc1de_setup.py').read_bytes())
-    script = replace_once(stock.decode('utf-8').replace('\r\n', '\n'), COPY_DLL, COPY_DLL.replace(
-        '    for dll in cur_paths:\n', '    for dll in cur_paths:\n        if dll.name.lower() == "xc1de_rt.dll":\n            continue\n'))
+    script = restore_runtime_copy(stock.decode('utf-8').replace('\r\n', '\n'))
     script = replace_once(script, STOCK_LINK, '''    candidate = install / "build/xeno-dps-stock.candidate.exe"
     argv[-1] = str(candidate)
     if r.run(argv) != 0:

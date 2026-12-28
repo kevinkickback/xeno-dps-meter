@@ -28,9 +28,18 @@ def main():
     for name in ('nxrt.ini', 'controls.ini'):
         source = install / name
         if source.is_file(): shutil.copy2(source, fixture / name)
-    sys.path.insert(0, str(root / 'installer/xc1de'))
-    from deploy import prepare_prompt_art
-    prepare_prompt_art(install, engine)
+    # Extraction loads the game's runtime and FFmpeg dependencies. Keep those
+    # handles in a short-lived process so tests cannot block install/removal.
+    subprocess.run([sys.executable, '-B', '-c',
+                    'import sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); '
+                    'from deploy import prepare_prompt_art; '
+                    'prepare_prompt_art(Path(sys.argv[2]),Path(sys.argv[3]))',
+                    str(root / 'installer/xc1de'), str(install), str(engine)], check=True)
+    # Original Switch glyphs have transparent letters; test the unmodified
+    # atlas as well as recomp's runtime-specific prompt assets.
+    original = fixture / 'romfs/menu/image/icon_button.wilay'
+    original.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(install / 'romfs/menu/image/icon_button.wilay', original)
     env = os.environ.copy()
     env['ZIG_GLOBAL_CACHE_DIR'] = str(root / 'zig-global')
     env['ZIG_LOCAL_CACHE_DIR'] = str(root / 'zig-local')

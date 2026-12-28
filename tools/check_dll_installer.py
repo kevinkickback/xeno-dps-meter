@@ -9,6 +9,11 @@ import subprocess
 import sys
 import tempfile
 import io
+import ast
+import ctypes
+import os
+import textwrap
+from types import SimpleNamespace
 from contextlib import redirect_stdout
 from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +29,33 @@ def main():
     stock = deploy.stock_setup(args.install)
     native = deploy.integration(stock.decode().replace('\r\n', '\n'), (ROOT / 'installer/xc1de/legacy_native_link.txt').read_text())
     parent = ROOT / 'obj/installer-checks'; parent.mkdir(parents=True, exist_ok=True)
+    # Reproduce Windows' loaded-DLL lock without loading the player's runtime.
+    with tempfile.TemporaryDirectory(prefix='locked-media-', dir=parent) as folder:
+        run = Path(folder); source = run / 'package'; destination = run / 'game'
+        source.mkdir(); destination.mkdir()
+        media = source / 'media-test.dll'
+        shutil.copy2(Path(os.environ['SystemRoot']) / 'System32/version.dll', media)
+        live_media = destination / media.name; shutil.copy2(media, live_media)
+        library = ctypes.WinDLL(str(live_media))
+        namespace = {'cur_paths':[media], 'Path':Path, 'install':destination,
+                     'shutil':shutil, 'r':SimpleNamespace(dry=False)}
+        before = live_media.stat().st_mtime_ns
+        try:
+            try: exec(textwrap.dedent(deploy.COPY_DLL), namespace)
+            except PermissionError: pass
+            else: raise AssertionError('Fixture did not reproduce a loaded-DLL overwrite lock')
+            exec(textwrap.dedent(deploy.restore_runtime_copy(deploy.COPY_DLL)), namespace)
+            assert live_media.stat().st_mtime_ns == before
+        finally:
+            from _ctypes import FreeLibrary
+            FreeLibrary(library._handle)
+        # Missing or different media files still use the stock repair path.
+        for state in ('different','missing'):
+            if state == 'different': live_media.write_bytes(b'damaged')
+            else: live_media.unlink()
+            exec(textwrap.dedent(deploy.restore_runtime_copy(deploy.COPY_DLL)), namespace)
+            assert live_media.read_bytes() == media.read_bytes()
+        ast.parse(deploy.restore_runtime_copy(stock.decode().replace('\r\n','\n')))
     # Exercise completion counters through the actual parallel compile adapter.
     import xeno_dps_port as port_progress
     with tempfile.TemporaryDirectory(prefix='compile-progress-', dir=parent) as folder:
