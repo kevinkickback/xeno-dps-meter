@@ -48,6 +48,7 @@ void MonadoDpsArtBackdrop(Ctx*);
 void MonadoDpsQte(Ctx*, bool);
 void MonadoDpsQteView(Ctx*);
 void MonadoDpsActionPrompt(Ctx*, bool);
+void MonadoDpsQuestPrompt(Ctx*, bool);
 """
 
 

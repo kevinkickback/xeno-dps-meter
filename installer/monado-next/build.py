@@ -95,7 +95,7 @@ for shard in sorted(lift.glob('c_*.cpp')):
         'void MonadoDpsReadingEnemyName(bool);\nvoid MonadoDpsEnemyName(Ctx*);\n'
         'void MonadoDpsTrialShop(bool);\nint MonadoDpsArtShortcut(Ctx*);\n'
         'void MonadoDpsArtLayout(Ctx*, uint64_t (&)[9][4], void (*)(Ctx*));\nvoid MonadoDpsArtBackdrop(Ctx*);\n'
-        'void MonadoDpsQte(Ctx*, bool);\nvoid MonadoDpsQteView(Ctx*);\nvoid MonadoDpsActionPrompt(Ctx*, bool);\n' + body,
+        'void MonadoDpsQte(Ctx*, bool);\nvoid MonadoDpsQteView(Ctx*);\nvoid MonadoDpsActionPrompt(Ctx*, bool);\nvoid MonadoDpsQuestPrompt(Ctx*, bool);\n' + body,
         encoding='utf-8',
     )
     replacements[shard.stem] = source.with_suffix('.o')

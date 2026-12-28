@@ -23,12 +23,20 @@ ART_PALETTE_ENTRY = "void f_71002cf520(Ctx *__restrict c) {"
 ART_PALETTE_EDIT = ART_PALETTE_ENTRY + """
   if (const int slot = MonadoDpsArtShortcut(c); slot >= 0) {
     const uint64_t palette = c->x[0];
-    wr32(palette + 0x1c8, static_cast<uint32_t>(slot));
+    const int selected = slot == 9 ? 4 : slot;
+    if (slot == 9) {
+      Ctx bank = *c;
+      bank.x[0] = palette;
+      bank.x[1] = 0;
+      f_71002d19f0(&bank);
+      wr32(palette + 0x1cc, 0);
+    }
+    wr32(palette + 0x1c8, static_cast<uint32_t>(selected));
     Ctx cursor = *c;
     cursor.x[0] = rd64(rd64(palette + 0x28) + 8);
-    cursor.x[1] = rd32(0x7100a0b378ULL + slot * 4);
+    cursor.x[1] = rd32(0x7100a0b378ULL + selected * 4);
     f_71002ce920(&cursor);
-    wr32(palette + 0x50, 1);
+    if (slot != 9) wr32(palette + 0x50, 1);
   }"""
 ART_LAYOUT_ENTRY = "void f_71001fc840(Ctx *__restrict c) {"
 ART_LAYOUT_CALL = "  c->x[30] = 0x71001fcc58ULL; f_71001feae0(c);"
@@ -47,6 +55,9 @@ for address, call in (
     (0x2e8820, 'MonadoDpsQte(c, false);'),
     (0x2e8550, 'MonadoDpsQte(c, false);'),
     (0x2e8e60, 'MonadoDpsQte(c, false);'),
+    (0x293950, 'MonadoDpsQuestPrompt(c, true);'),
+    (0x294020, 'MonadoDpsQuestPrompt(c, false);'),
+    (0x2940a0, 'MonadoDpsQuestPrompt(c, false);'),
     (0x33cf00, 'MonadoDpsActionPrompt(c, true);'),
     (0x33c7f0, 'MonadoDpsActionPrompt(c, false);'),
     (0x20f2e0, 'MonadoDpsQteView(c);'),
@@ -54,6 +65,16 @@ for address, call in (
     entry = f'void f_{0x7100000000 + address:x}(Ctx *__restrict c) {{'
     CONTEXT_INPUT_EDITS[entry] = entry + '\n  ' + call
 GUEST_SIGNATURES = {
+    # Quest result view lifecycle/input flags and center/party-bank transitions.
+    0x293950: '7f2303d5ffc301d1fd7b04a9f52b00f9f44f06a9fd030191f40301aaf30300aa',
+    0x294020: '7f2303d5fd7bbea9f30b00f9fd030091284a00d0f30300aa082544f908410091',
+    0x2940a0: '7f2303d5fd7bbea9f30b00f9fd030091284a00d0f30300aa082544f908410091',
+    0x3775c4: '13f440f9f40300aa686e4039680000376866403988080036200080522009003668624039e8080036280040b9',
+    0x377918: '88664039c8040037801640f9280080529f1200f988660039',
+    0x37762c: '686640391f05007181060054601640f97f6600397f1200f9800000b4080040f9',
+    0x2d19f0: '085440b9290000120a011a123f194a6b40030054',
+    0x2d1d2c: '9f060071c1010054bf0a007181010054a83900b0f50b40f9e1031f2a004d41fd681640f960e600fdf44f42a9',
+
     # Timing-circle lifecycle and visible native contextual B prompt.
     0x33cf00: '7f2303d5ff0301d1fd7b01a9f51300f9f44f03a9fd430091086040f9291040f9',
     0x33c7f0: '7f2303d5ffc300d1fd7b01a9f31300f9fd43009108450090f30300aa08d142f9',

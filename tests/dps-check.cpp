@@ -168,6 +168,25 @@ int main() {
         assert(direct.request == -1 && !direct.armed && !direct.suppressed);
     }
 
+    for (const auto first : {zl, zr}) {
+        ArtShortcutInput direct;
+        direct.Update(0, 1, palette, 100, true);
+        assert(direct.Update(first, 2, palette, 110, true) == first);
+        assert(direct.Update(ArtTriggers, 3, palette, 120, true) == 0);
+        assert(direct.centerBypass && direct.request == 9 && !direct.armed);
+        direct.request = -1; // Native focus consumed once, without confirm.
+        assert(direct.Update(ArtTriggers | PadUp, 4, palette, 130, true) == PadUp);
+        assert(direct.request == -1);
+        assert(direct.Update(ArtTriggers | a, 5, palette, 140, true) == a);
+        assert(direct.Update(first | a, 6, palette, 150, true) == a);
+        assert(direct.centerBypass); // Releasing one trigger cannot open stock RT commands.
+        direct.Update(a, 7, palette, 160, true);
+        assert(!direct.centerBypass && direct.request == -1);
+        direct.Update(0, 8, palette, 170, true);
+        direct.Update(a, 9, palette, 180, true);
+        assert(direct.request == 8);
+    }
+
     const auto promptFile = std::filesystem::temp_directory_path() /
         ("xeno-art-prompts-" + std::to_string(GetCurrentProcessId()) + ".ini");
     std::ofstream(promptFile) << "[prompts]\nstyle=xbox\n";
@@ -660,6 +679,55 @@ int main() {
             assert(Guest<uint64_t>(base + 0x16108) == (PadB | y) && !artInputs[0].armed);
             MonadoDpsQte(&prompt, false);
             MonadoDpsActionPrompt(&prompt, false);
+        }
+        {
+            // Engaged/approaching, before any damage event: a selected center
+            // subcommand must not prevent ordinary Arts or their prompts.
+            Put<uint32_t>(ui + 0x1c4, 2);
+            Put<uint32_t>(ui + 0x1cc, 2);
+            assert(OrdinaryArtPalette(ui));
+            artInputs[0] = {};
+            MonadoDpsArtShortcut(&battlePalette);
+            Put<uint64_t>(base + 0x16108, 0); MonadoDpsController(&controllerSample);
+            Put<uint64_t>(base + 0x16108, PadLeft); MonadoDpsController(&controllerSample);
+            assert(artInputs[0].request == 0 && ArtHintBank(GetTickCount64()) == ArtBankDirections);
+            assert(MonadoDpsArtShortcut(&battlePalette) == 0);
+            // RT can open the native party bank before LT joins the chord.
+            Put<uint32_t>(ui + 0x54, 0x41);
+            MonadoDpsArtShortcut(&battlePalette);
+            assert(!artPalette && artCenterPalette == ui);
+            Put<uint64_t>(base + 0x16108, zr); MonadoDpsController(&controllerSample);
+            Put<uint64_t>(base + 0x16108, ArtTriggers); MonadoDpsController(&controllerSample);
+            assert(Guest<uint64_t>(base + 0x16108) == 0 && artInputs[0].request == 9);
+            assert(MonadoDpsArtShortcut(&battlePalette) == 9);
+            Put<uint32_t>(ui + 0x54, 1);
+            Put<uint32_t>(ui + 0x1cc, 0);
+            Put<uint32_t>(ui + 0x1c4, 1);
+            // Quest result appears while a shortcut is still held/captured.
+            artInputs[0] = {};
+            MonadoDpsArtShortcut(&battlePalette);
+            Put<uint64_t>(base + 0x16108, 0); MonadoDpsController(&controllerSample);
+            Put<uint64_t>(base + 0x16108, a); MonadoDpsController(&controllerSample);
+            assert(artInputs[0].request == 8 && artInputs[0].suppressed == a);
+            Ctx quest{}; quest.x[0] = base + 0x1b000;
+            Put<uint64_t>(quest.x[0] + 8, base + 0x1c000);
+            MonadoDpsQuestPrompt(&quest, true);
+            assert(!NativeQuestPrompt()); // Constructed/populated but not showing.
+            Put<uint8_t>(quest.x[0] + 0x19, 1);
+            assert(NativeQuestPrompt() && ReadHudState(true) == HudState::Menu);
+            assert(ReadHudState(false) == HudState::Menu && !ArtHintBank(GetTickCount64()));
+            Put<uint64_t>(base + 0x16108, a); MonadoDpsController(&controllerSample);
+            assert(Guest<uint64_t>(base + 0x16108) == a && artInputs[0].request == -1);
+            assert(MonadoDpsArtShortcut(&battlePalette) == -1 && !artPalette && !artCenterPalette);
+            Put<uint8_t>(quest.x[0] + 0x19, 0);
+            Put<uint8_t>(quest.x[0] + 0x1b, 1);
+            assert(NativeQuestPrompt()); // Closing animation still owns input.
+            Put<uint8_t>(quest.x[0] + 0x1b, 0);
+            assert(!NativeQuestPrompt() && ReadHudState(true) == HudState::Gameplay);
+            MonadoDpsArtShortcut(&battlePalette);
+            Put<uint64_t>(base + 0x16108, a); MonadoDpsController(&controllerSample);
+            assert(artInputs[0].request == -1); // No delayed Art when the quest closes.
+            MonadoDpsQuestPrompt(&quest, false);
         }
         TakeControllerInput(false, false, GetTickCount64());
         assert(!artPalette && !artInputs[0].previousPalette && artInputs[0].request == -1);
