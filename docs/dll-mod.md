@@ -65,4 +65,4 @@ Control-test glyph extraction runs in a short-lived subprocess so the runtime an
 
 Recomp installer builds retain their local compiler cache under `obj/recomp` beside the mod source, matching Monado's cache lifetime. Cached hook objects are checked against source, generated and runtime headers, compiler, flags, and object hashes. Removal cleans the game directory without deleting this rebuildable source-side cache. Normal launcher rebuilds without the installer use the existing game-local cache.
 
-The shared keyboard/mouse painter is a C++ adaptation of Monado's native keycap and mouse vectors, checked pixel-for-pixel against its original painter. It renders arbitrary remapped labels during play without an external process. Controller badge checks compare the visible face and D-pad bounds at 720p and 1440p.
+The shared keyboard/mouse painter is a C++ adaptation of Monado's native keycap and mouse vectors, checked pixel-for-pixel against the vendored painter, including the corrected C/G stroke paths. It renders arbitrary remapped labels during play without an external process. Controller badge checks compare the visible face and D-pad bounds at 720p and 1440p.

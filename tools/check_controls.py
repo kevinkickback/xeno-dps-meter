@@ -50,7 +50,7 @@ def main():
     spec = importlib.util.spec_from_file_location('native_keyboard_painter',root / 'src/third_party/monado/prompts.py')
     painter = importlib.util.module_from_spec(spec); spec.loader.exec_module(painter)
     with (engine / 'xeno_keyboard_reference.rgba').open('wb') as reference:
-        for label in ('SPACE','E','@mouse1','@wheelup','@up','CTRL','7','@mouse2','@mouse3'):
+        for label in ('SPACE','E','@mouse1','@wheelup','@up','CTRL','7','@mouse2','@mouse3','Z','C','G'):
             reference.write(bytes(c for p in painter.icon('keyboard',label,96,96) for c in p))
     for name in ('dps-check', 'xc1de-payload-check', 'arts-glyph-check', 'monado-glyph-check', 'keyboard-glyph-check', 'keyboard-recomp-check', 'hooks-check', 'hooks-recomp-check'):
         executable = destination / (name + '.exe')

@@ -37,7 +37,7 @@ int main() {
     // Compare the runtime port against Monado's original Python painter.
     std::ifstream reference("app/engine/xeno_keyboard_reference.rgba",std::ios::binary);
     assert(reference);
-    for(const auto label:{L"SPACE",L"E",L"@mouse1",L"@wheelup",L"@up",L"CTRL",L"7",L"@mouse2",L"@mouse3"}) {
+    for(const auto label:{L"SPACE",L"E",L"@mouse1",L"@wheelup",L"@up",L"CTRL",L"7",L"@mouse2",L"@mouse3",L"Z",L"C",L"G"}) {
         std::array<uint8_t,96*96*4> rgba{};
         assert(reference.read(reinterpret_cast<char*>(rgba.data()),rgba.size()));
         const auto pixels=monado_prompts::Paint(label);
@@ -46,5 +46,11 @@ int main() {
         if(changed) std::printf("Keyboard painter mismatch: %zu pixels\n",changed);
         assert(!changed);
     }
+    const auto c=monado_prompts::Paint(L"C"),g=monado_prompts::Paint(L"G");
+    const auto bright=[](uint32_t p){return (p>>24)>240 && ((p>>16)&255)>200 && ((p>>8)&255)>200;};
+    // C has an open center. Neither letter has a diagonal through its upper
+    // interior; these checks are independent of the painter reference image.
+    assert(!bright(c[48*96+48]));
+    assert(!bright(c[42*96+48]) && !bright(g[42*96+48]));
     std::puts("PASS: keyboard/mouse bindings, context overrides, live styles and exact native painter pixels");
 }
