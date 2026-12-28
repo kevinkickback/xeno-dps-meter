@@ -6,6 +6,20 @@
 #endif
 
 int main() {
+    const auto prefs=std::filesystem::current_path()/L"recomp-feature-prefs-test.ini";
+    std::wcsncpy(settingsFile,prefs.c_str(),std::size(settingsFile)-1);
+    for(unsigned mask=0;mask<8;++mask) {
+        std::ofstream(prefs)<<"[Overlay]\nDpsMeter="<<bool(mask&DamageFeature)
+            <<"\nComboArtsCooldowns="<<bool(mask&CooldownFeature)
+            <<"\n[Controls]\nQuickArts="<<bool(mask&QuickArtsFeature)<<"\n";
+        quickArtsRequested=GetPrivateProfileIntW(L"Controls",L"QuickArts",1,settingsFile)==1;
+        assert(ProfileFeatures()==mask);
+    }
+    std::ofstream(prefs)<<"[Overlay]\nX=42\n";
+    quickArtsRequested=true;
+    assert(ProfileFeatures()==(PanelFeatures|QuickArtsFeature)); // Existing files default on.
+    settingsFile[0]=0;
+    std::filesystem::remove(prefs);
     constexpr uint64_t base = 0x7210000000ULL;
     if (!VirtualAlloc(reinterpret_cast<void*>(base), 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) {
         std::fprintf(stderr, "Unable to reserve synthetic guest memory (%lu)\n", GetLastError());

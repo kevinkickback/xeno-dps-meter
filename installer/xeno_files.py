@@ -110,7 +110,9 @@ def settings(root, target):
         move_file(root, old, root / 'xeno.ini')
     config = safe(root, root / 'xeno.ini')
     if not config.exists():
-        text = '[Overlay]\nX=-2\nY=-1\n\n[Controls]\nQuickArts=1\n'
+        text = '[Overlay]\nX=-2\nY=-1\n'
+        if target == 'recomp': text += 'DpsMeter=1\nComboArtsCooldowns=1\n'
+        text += '\n[Controls]\nQuickArts=1\n'
         config.write_text(text, encoding='utf-8')
     # Migrate only our control keys, retaining unrelated preferences/comments.
     raw = config.read_bytes()

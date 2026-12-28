@@ -30,6 +30,13 @@ def main():
     assert '@xeno-heartbeat\n' in finished
     with tempfile.TemporaryDirectory(prefix='xeno-files-') as temp:
         root = Path(temp).resolve()
+        fresh=root/'fresh-recomp';fresh.mkdir()
+        owned.settings(fresh,'recomp')
+        defaults=(fresh/'xeno.ini').read_text()
+        assert 'DpsMeter=1\n' in defaults and 'ComboArtsCooldowns=1\n' in defaults
+        (fresh/'xeno.ini').write_text('[Overlay]\nDpsMeter=0\nComboArtsCooldowns=0\n[Controls]\nQuickArts=0\n')
+        owned.settings(fresh,'recomp')
+        assert (fresh/'xeno.ini').read_text()=='[Overlay]\nDpsMeter=0\nComboArtsCooldowns=0\n[Controls]\nQuickArts=0\n'
         def put(name, data=b'owned'):
             path = root / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(data); return path
         other = put('mods/Other Mod/keep.bin', b'other mod')

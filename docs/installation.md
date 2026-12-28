@@ -36,6 +36,8 @@ Both targets use **`xeno.ini`** beside the EXE. The installer migrates older `xe
 
 On Monado Next, select your existing custom profile before upgrading. Keep **Xeno Combat Tools** checked under **Mods & cheats → Installed packages**. If the active profile is **Vanilla**, installation creates a **DPS Meter** profile. Fresh installs enable all three F1 feature toggles; updates preserve your saved choices. **Quick Arts**, **Show DPS Meter**, and **Show Combo Arts Cooldowns** are independent; Quick Arts itself is a packed layout/control toggle. The Quick Arts shortcut works only while its F1 master is checked. Its saved local pause state does not change that checkbox.
 
+Recomp has no in-game cheats menu. In `xeno.ini`, `[Overlay] DpsMeter=1` and `ComboArtsCooldowns=1` independently enable the two meter sections; set either to `0` to disable it. Missing keys default to enabled, so existing files keep their behavior. These settings refresh during play. Monado's meter features continue to use its F1 cheat switches.
+
 On both targets, one setting bundles direct controls, prompts and diamonds:
 
 ```ini

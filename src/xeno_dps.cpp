@@ -172,7 +172,15 @@ std::wstring_view InstalledPackage() {
 }
 
 unsigned ProfileMasterFeatures() {
-    if (standalone || xc1dePort) return PanelFeatures | QuickArtsFeature;
+    if (xc1dePort) {
+        unsigned enabled = QuickArtsFeature;
+        if (!settingsFile[0] || GetPrivateProfileIntW(L"Overlay", L"DpsMeter", 1, settingsFile) == 1)
+            enabled |= DamageFeature;
+        if (!settingsFile[0] || GetPrivateProfileIntW(L"Overlay", L"ComboArtsCooldowns", 1, settingsFile) == 1)
+            enabled |= CooldownFeature;
+        return enabled;
+    }
+    if (standalone) return PanelFeatures | QuickArtsFeature;
     const auto installed = InstalledPackage();
     if (installed.empty()) return 0;
     if (HasLine(profileMods / L".disabled.txt", "Xeno Combat Tools")) return 0;

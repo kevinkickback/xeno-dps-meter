@@ -2,23 +2,19 @@
 
 ## ✨ Features
 
-- Activate all eight regular Arts directly from the D-pad and face buttons, with two diamonds around the Talent Art and native controller prompts.
-- Hold **LT + RT / ZL + ZR** for native Talent, Monado and other center-action selection. Timing circles, ally B prompts and quest results retain input priority.
-- Compare each party member’s DPS, crit rate, biggest hit and total damage, with results kept after combat.
-- See when companions have Break, Topple and Daze Arts ready, including setup and chance-based requirements.
-- Update compatible mod logic through a loadable DLL after the initial loader installation, preserving settings and other mod selections.
+- **DPS Meter:** Compare party DPS, critical-hit rate, biggest hits and total damage, with results kept after combat.
+- **Combo Arts Cooldowns:** See when companions have Break, Topple and Daze Arts ready.
+- **Quick Arts:** Access equipped Arts directly through a diamond palette with controller and keyboard/mouse prompts.
 
 ## 🚀 Getting Started
-
-> Use a package built from this revision for Quick Arts and DLL updates; the published release may be older.
 
 Supports **Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4** on Windows x64, with a completed **Nintendo Switch 2 Edition 2.0.0** setup.
 
 1. Close the game and extract `Xeno-Combat-Tools-*.zip`. [Published downloads](https://github.com/kevinkickback/xeno-dps-meter/releases/latest)
 2. Run **Install Xeno Combat Tools.cmd**, choose the target, and select **`xcde.exe`** or **`xc1de_boot.exe`** itself. Monado Next usually keeps its game EXE inside **Game files**.
-3. Start through your usual launcher. Fresh installs enable **Quick Arts**, **Show DPS Meter**, and **Show Combo Arts Cooldowns**. On Monado Next, use the installed profile; change features under **F1 → Cheats → Xeno Combat Tools**. Updates preserve saved choices.
+3. Start through your usual launcher. Fresh installs enable all three features; updates preserve your choices. On Monado Next, use the installed profile.
 
-Rerun the installer with the game closed to update. Compatible updates replace only the mod DLL and checksum; changed loader interfaces or hook sites need another loader build. Run **Uninstall Xeno Combat Tools.cmd** to remove it. See [installation, settings and troubleshooting](installation.md) for both targets.
+Rerun the installer with the game closed to update, or run **Uninstall Xeno Combat Tools.cmd** to remove it. See [installation and settings](installation.md) for more details.
 
 ## 🎮 Controls
 
@@ -29,28 +25,28 @@ Rerun the installer with the game closed to update. Compatible updates replace o
 | Unlock and move | **Ctrl + F2**, then arrow keys | Hold **L3 + R3**, then D-pad |
 | Lock and keep position | **Ctrl + F2** | **B / Cancel** |
 
-The meter remembers its position, hides in menus and detected cutscenes, and keeps tracking when temporarily hidden. F8/F9 are no longer used: they overlap runtime debug/trace controls. The shortcut family uses F2, with configured native-binding conflicts checked automatically.
+The meter remembers its position, hides in menus and detected cutscenes, and keeps tracking when temporarily hidden.
 
 ### Quick Arts
 
-One `[Controls] QuickArts=1` setting in `xeno.ini` controls direct input, native prompts and diamonds together on both targets. **F2** or **hold Select/View/−, then click R3** toggles it live and saves the preference; no restart is needed. Select alone keeps its stock tap action on release. On Monado Next, **F1 → Cheats → Xeno Combat Tools → Quick Arts** remains the master enable, just as the meter switches do; the shortcut pauses/resumes Quick Arts underneath it without changing its checkbox. [Settings and conflict checks](installation.md#target-settings)
+Hold both triggers—**LT + RT** (Xbox), **ZL + ZR** (Switch), or **L2 + R2** (PlayStation)—to access Talent Arts, Monado Arts and other center actions. While holding them, use **Up/Down** to select and **Confirm** to activate. Release both triggers to resume Quick Arts.
 
-Native D-pad glyphs and Switch face buttons have a dark backing so they remain readable over white Art icons. Monado Xbox/PlayStation badges use its native vector painter at higher resolution; filtered scaling smooths their edges. Both targets support keyboard/mouse badges with live combat bindings. Recomp face badges match the visible size of its D-pad badges.
+### Feature settings
 
-| Position | Left diamond | Right diamond (Switch / Xbox) |
-|---|---|---|
-| Left | D-pad Left | Y / X |
-| Top | D-pad Up | X / Y |
-| Bottom | D-pad Down | B / A |
-| Right | D-pad Right | A / B |
+**Monado Next:** Use **F1 → Cheats → Xeno Combat Tools** to enable or disable each feature.
 
-Assignments follow the equipped palette's visual order, skipping Talent. Native glyphs follow controller style and mapping changes during play. A press selects and confirms once through the game's existing Art processing. Holding does not repeat; diagonals and simultaneous shortcuts are ignored. Native cooldown, target and range restrictions still apply. Shortcuts become available during Engage's approach, before the first attack.
+**Recomp:** There is no in-game cheats menu. Edit **`xeno.ini`** beside `xc1de_boot.exe`; use `1` to enable a feature or `0` to disable it:
 
-Hold **LT + RT / ZL + ZR** to focus the center without using it. Use native **Up/Down** to select and **A / Confirm** to activate Talent, Monado or another center action. Stock modifier menus stay closed; direct Arts resume after both triggers are released. Either trigger alone retains native modifier controls. **L/R** target cycling stays native.
+```ini
+[Overlay]
+DpsMeter=1
+ComboArtsCooldowns=1
 
-Timing circles and quest results release all shortcuts and hide prompts. An actual visible ally interaction prompt releases only **B** (Switch B / Xbox A); nearby allies alone do not. Held buttons must be released after a handoff before they can activate Arts again.
+[Controls]
+QuickArts=1
+```
 
-The diamonds also appear with the regular palette during Chain Attacks; use stock Art selection there. **Coverage across all characters, visions and Future Connected is still being tested.** Turn Quick Arts off in Monado, or set `QuickArts=0` or use its live shortcut, to restore stock controls and layout.
+Add these keys to the matching sections and keep your other settings. Changes take effect during play; no restart is needed.
 
 ## 🛠️ Help and development
 
