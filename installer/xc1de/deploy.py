@@ -290,10 +290,12 @@ def deploy(install):
 
 def rebuild(install, setup):
     runtime_before = validate_install(install)
+    env = os.environ.copy()
+    env['XENO_RECOMP_BUILD_CACHE'] = str(ROOT / 'obj/recomp')
     subprocess.run([
         sys.executable, "-u", "-B", str(setup), "--repo", str(install / "app"),
         "--install", str(install), "--exefs", str(install / "exefs"), "--skip", "ingest,shaders,done",
-    ], cwd=install, check=True)
+    ], cwd=install, check=True, env=env)
     if validate_install(install) != runtime_before:
         raise ValueError("The runtime changed during the rebuild.")
 
@@ -477,7 +479,7 @@ def install_loadable(install, mod_only=False):
         boot_record.is_file() and boot_record.read_text().strip() == before
     candidate = work / 'payload-candidate/xeno-combat-tools.dll'
     xeno_files.progress(25, 'Building the mod DLL')
-    build_dll('Recomp', zig, include, candidate)
+    build_dll('Recomp', zig, include, candidate, build_directory=ROOT / 'obj/recomp/payload')
     xeno_files.progress(35, 'Preparing a temporary rollback copy')
     # Scope snapshots to explicit integration files; never traverse the mods,
     # saves, runtime DLLs or global settings directories.

@@ -76,27 +76,58 @@ def prepare(install, zig, flags, include, stub, rsp, jobs):
     check_main(install)
     work = install / "build/xeno-dps"
     work.mkdir(exist_ok=True)
+    cache = Path(os.environ.get('XENO_RECOMP_BUILD_CACHE', str(work)))
+    cache.mkdir(parents=True, exist_ok=True)
     lift = install / "build/lift/main"
     main = install / 'exefs/main'
     patched = install / 'build/exefs-patched'
     if (patched / 'm3_state.json').is_file() and json.loads((patched / 'm3_state.json').read_text()).get('active'):
         main = patched / 'main'
     lift, sources = prepare_sites(main, lift, install / 'app/xc1de/sites/sites-main.txt',
-                                 work, 'Recomp', 'xc1dens2')
+                                 cache, 'Recomp', 'xc1dens2')
     base = [str(zig), "c++", *flags, "-I" + str(include), "-I" + str(lift)]
+    # Reuse only objects whose source, compiler, flags, headers and output
+    # hashes still match. The installer cache survives game-folder cleanup.
+    inputs = {'compiler': digest(Path(zig)), 'command': base,
+              'headers': {str(p): digest(p) for p in sorted(include.rglob('*.h'))},
+              'lift_headers': {p.name: digest(p) for p in sorted(lift.glob('*.h'))}}
+    contract = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    record = lift.parent / 'compiled.json'
+    try:
+        previous = json.loads(record.read_text()) if record.is_file() else {}
+    except (OSError, ValueError):
+        previous = {}
+    if not isinstance(previous, dict): previous = {}
+    saved = previous.get('objects', {}) if previous.get('contract') == contract else {}
+    if not isinstance(saved, dict): saved = {}
+    replacements = {}
+    todo = {}
+    for name, source in sources.items():
+        obj = source.with_suffix('.o')
+        entry = saved.get(name, {})
+        if not isinstance(entry, dict): entry = {}
+        if entry.get('source') == digest(source) and obj.is_file() and entry.get('object') == digest(obj):
+            replacements[name] = obj
+        else:
+            todo[name] = source
+    print(f'Native hooks: reusing {len(replacements)} verified objects; compiling {len(todo)}', flush=True)
 
     def compile_shard(source):
         obj = source.with_suffix(".o")
         subprocess.run(base + ["-c", str(source), "-o", str(obj)], check=True, cwd=install)
         return obj
 
-    with ThreadPoolExecutor(max_workers=max(1, min(jobs or 3, len(sources)))) as pool:
-        pending = {pool.submit(compile_shard, source): name for name, source in sources.items()}
-        replacements = {}
-        print(f'@xeno-compile 0 {len(pending)}', flush=True)
+    with ThreadPoolExecutor(max_workers=max(1, min(jobs or 3, len(todo)))) as pool:
+        pending = {pool.submit(compile_shard, source): name for name, source in todo.items()}
+        print(f'@xeno-compile {len(replacements)} {len(sources)}', flush=True)
         for future in as_completed(pending):
             replacements[pending[future]] = future.result()
-            print(f'@xeno-compile {len(replacements)} {len(pending)}', flush=True)
+            print(f'@xeno-compile {len(replacements)} {len(sources)}', flush=True)
+    output = {'contract': contract, 'objects': {name: {'source': digest(sources[name]), 'object': digest(obj)}
+                                              for name, obj in replacements.items()}}
+    temporary = record.with_suffix('.json.tmp')
+    temporary.write_text(json.dumps(output, sort_keys=True))
+    os.replace(temporary, record)
 
     objects = rsp.parent.resolve()
     merged = []

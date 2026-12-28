@@ -171,7 +171,7 @@ def cache_name(relative):
     if parts[0] == 'payload-candidate':
         return (len(parts) == 2 and parts[1] in ('xeno-combat-tools.dll', 'xeno_payload_build.h', 'xeno_payload.lib', 'xeno-combat-tools.pending.dll')) or parts[1] in ('zig-global', 'zig-local')
     if re.fullmatch(r'native-[0-9a-f]{16}', parts[0]):
-        return (len(parts) == 2 and parts[1] in ('complete.json', 'lift.json', 'sites-main.txt')) or (len(parts) == 3 and parts[1] == 'lift' and bool(re.fullmatch(r'(?:c_[0-9a-f]{4}|module_main)\.(?:cpp|o)|funcs\.h', parts[2])))
+        return (len(parts) == 2 and parts[1] in ('complete.json', 'compiled.json', 'compiled.json.tmp', 'lift.json', 'sites-main.txt')) or (len(parts) == 3 and parts[1] == 'lift' and bool(re.fullmatch(r'(?:c_[0-9a-f]{4}|module_main)\.(?:cpp|o)|funcs\.h', parts[2])))
     return False
 
 

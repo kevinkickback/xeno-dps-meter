@@ -35,7 +35,7 @@ def loader_fingerprint(target, include):
     return hashlib.sha256(json.dumps({'target': target, 'inputs': inputs}, sort_keys=True).encode()).hexdigest()
 
 
-def build_dll(target, zig, include, output):
+def build_dll(target, zig, include, output, build_directory=None):
     loader_fingerprint(target, include) # Check ABI/contract inputs before compiling.
     body = ROOT / ('xeno_dps_meter.cpp' if (ROOT / 'xeno_dps_meter.cpp').is_file() else 'xeno_dps.cpp')
     files = [body, ROOT / 'xeno_payload.cpp', ROOT / 'xeno_hooks.h', ROOT / 'xeno_mod_api.h',
@@ -43,16 +43,18 @@ def build_dll(target, zig, include, output):
         *sorted((ROOT / 'third_party/nxrt').glob('*.h')), ROOT / 'third_party/nxrt/hooks.cpp', include / 'nxrecomp/ctx.h']
     identity = hashlib.sha256(json.dumps({'target': target, 'sources': [file_hash(p) for p in files]}, sort_keys=True).encode()).hexdigest()
     output.parent.mkdir(parents=True, exist_ok=True)
+    build_directory = build_directory or output.parent
+    build_directory.mkdir(parents=True, exist_ok=True)
     prompt_header = None
     if target == 'Monado':
-        prompt_header = monado_prompts(output.parent)
+        prompt_header = monado_prompts(build_directory)
         identity = hashlib.sha256((identity + file_hash(prompt_header)).encode()).hexdigest()
-    build_header = output.parent / 'xeno_payload_build.h'
+    build_header = build_directory / 'xeno_payload_build.h'
     build_header.write_text(f'#define XENO_PAYLOAD_ID "{identity}"\n')
     pending = output.with_name(output.stem + '.pending.dll')
     env = os.environ.copy()
-    env['ZIG_GLOBAL_CACHE_DIR'] = str(output.parent / 'zig-global')
-    env['ZIG_LOCAL_CACHE_DIR'] = str(output.parent / 'zig-local')
+    env['ZIG_GLOBAL_CACHE_DIR'] = str(build_directory / 'zig-global')
+    env['ZIG_LOCAL_CACHE_DIR'] = str(build_directory / 'zig-local')
     command = [str(zig), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++20', '-O1', '-shared',
         '-fno-exceptions', '-fno-rtti', '-Wl,--strip-debug',
         '-I' + str(include), '-I' + str(ROOT / 'third_party'), '-include', str(build_header)]

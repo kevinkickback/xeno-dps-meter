@@ -72,18 +72,41 @@ def main():
         rsp.write_text(''.join('"' + str(objects / 'main' / (name + '.o')) + '"\n' for name in sources))
         stub = run / 'stub.cpp'
         stub.write_text('int main(int argc, char **argv) {\n    if (const int rc = check_build_pair()) return rc;\n}')
+        compiler = run / 'zig.exe'; compiler.write_bytes(b'compiler fixture')
+        include = run / 'include'; include.mkdir()
+        header = include / 'ctx.h'; header.write_bytes(b'header fixture')
+        compiled = []
         def compile_fixture(command, **kwargs):
             Path(command[command.index('-o')+1]).write_bytes(b'hooked object')
+            compiled.append(command[command.index('-c')+1])
         output = io.StringIO()
         with patch.object(port_progress, 'check_main'), \
              patch.object(port_progress, 'prepare_sites', return_value=(lift, sources)), \
              patch.object(port_progress.subprocess, 'run', side_effect=compile_fixture), redirect_stdout(output):
-            result, _ = port_progress.prepare(run, 'zig', [], run, stub, rsp, 2)
+            result, _ = port_progress.prepare(run, compiler, [], include, stub, rsp, 2)
         assert '@xeno-compile 0 2\n' in output.getvalue()
         assert '@xeno-compile 1 2\n' in output.getvalue()
         assert '@xeno-compile 2 2\n' in output.getvalue()
         assert '@xeno-detail Linking game executable' in output.getvalue()
         assert len(result.read_text().splitlines()) == 2
+        def prepare_again(flags=None):
+            compiled.clear()
+            with patch.object(port_progress, 'check_main'), \
+                 patch.object(port_progress, 'prepare_sites', return_value=(lift, sources)), \
+                 patch.object(port_progress.subprocess, 'run', side_effect=compile_fixture), redirect_stdout(io.StringIO()):
+                port_progress.prepare(run, compiler, flags or [], include, stub, rsp, 2)
+            return len(compiled)
+        assert prepare_again() == 0
+        sources['shard0'].with_suffix('.o').write_bytes(b'corrupted cached object')
+        assert prepare_again() == 1
+        sources['shard0'].write_text('// changed source')
+        assert prepare_again() == 1
+        header.write_bytes(b'changed header')
+        assert prepare_again() == 2
+        compiler.write_bytes(b'changed compiler')
+        assert prepare_again() == 2
+        assert prepare_again(['-O2']) == 2
+        assert prepare_again(['-O2']) == 0
     # A genuinely fresh install must create its own backup, then uninstall even
     # if that backup folder was subsequently removed as temporary build data.
     with tempfile.TemporaryDirectory(prefix='fresh-', dir=parent) as folder:
@@ -105,7 +128,7 @@ def main():
         deploy.uninstall(run)  # Fresh/uninstalled folders need no backup either.
         assert not (run / 'work').exists() and setup.read_bytes() == stock
         payload = [b'fresh DLL']
-        def build_fresh(target, zig, include, output):
+        def build_fresh(target, zig, include, output, **kwargs):
             output.parent.mkdir(parents=True, exist_ok=True); output.write_bytes(payload[0])
         def rebuild_fresh(install, script):
             if script == setup:
@@ -207,7 +230,7 @@ def main():
                 events.append('new-loader')
                 assert events == ['restore-old', 'new-loader']
                 raise RuntimeError('forced loader build failure')
-        def build(target, zig, include, output):
+        def build(target, zig, include, output, **kwargs):
             output.parent.mkdir(parents=True, exist_ok=True); output.write_bytes(b'candidate mod DLL')
         with patch.object(deploy, 'validate_install', return_value=('runtime', 0)), \
              patch.object(deploy, 'rebuild', side_effect=rebuild), \
