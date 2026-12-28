@@ -49,9 +49,14 @@ python tools/check_controls.py --install <recomp-folder>
 python tools/check_dll.py --install <recomp-folder>
 python tools/check_dll_installer.py --install <recomp-folder>
 python tools/check_installer_files.py
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/check_installer_ui.ps1
 python tools/package.py --version 0.0.0
 ```
 
 The checks cover input/context guards, layout, damage, actual glyphs, payload registries for both targets, instruction/import contracts, stock-first loader dispatch, ABI and checksum rejection, DLL replacement with an unchanged host, and scoped migration/rollback. Game code, native assets and binaries stay local build outputs. Source packaging CI on Ubuntu does not provide a native Linux game build; supported packages and this Win32 UI target Windows x64.
 
 Gameplay acceptance remains necessary: all eight Arts, both trigger orders and center selection, engage outside attack range, timing circles, visible ally B interactions, quest results, Monado's F1 toggle, remapped controls, Chain Attacks, visions, all characters and Future Connected. Check Select-only taps, Select-then-R3 toggles, native Minus+Plus menus, and focus/menu transitions while Select is held. Automated tests do not establish complete gameplay compatibility.
+
+Compatible recomp updates track the loader ABI and hook contract independently of Python helper changes. Verified older four-part fingerprint records remain compatible when the loader contract and executable hash match. DLL-only updates retain rollback copies of mod files without duplicating the large unchanged game executable.
+
+Monado prompt vectors are rendered into the DLL at build time from its GPL prompt painter (`src/third_party/monado`); there are no additional installed glyph files. Badge style/mapping changes are checked during play.

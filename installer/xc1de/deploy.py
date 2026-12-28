@@ -276,8 +276,12 @@ def deploy(install):
     try:
         # The glyph renderer's DLL dependencies must be unloaded before setup
         # refreshes the media DLLs alongside the rebuilt executable.
-        subprocess.run([sys.executable, "-B", str(Path(__file__).resolve()),
-                        "--install", str(install), "--prepare-prompt-art-only"], check=True)
+        prompt_files = [engine / 'xeno_dps_prompt_hud.wilay', engine / 'xeno_dps_prompt_ps.rgba']
+        if digest(install / 'xc1de_rt.dll') == PROMPT_RUNTIME_HASH and all(path.is_file() for path in prompt_files):
+            print('Reusing verified native prompt artwork.')
+        else:
+            subprocess.run([sys.executable, "-B", str(Path(__file__).resolve()),
+                            "--install", str(install), "--prepare-prompt-art-only"], check=True)
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"Xeno Combat Tools could not prepare native prompt artwork: {error}")
     replace_bytes(setup, compiled)
@@ -295,6 +299,7 @@ def rebuild(install, setup):
 
 
 def uninstall(install):
+    xeno_files.progress(10, 'Checking the installed Combat Tools files')
     engine = install / "app/engine"
     setup = engine / "xc1de_setup.py"
     live = setup.read_bytes()
@@ -324,6 +329,7 @@ def uninstall(install):
             raise ValueError(f'A mod file has external edits and will not be deleted: {name}')
 
     save_setup_backup(install, stock, live)
+    xeno_files.progress(20, 'Restoring stock integration with your current cheat choices')
 
     # Relink the current cheat selection using the original setup logic. The
     # temporary copy excludes the DLL copy and installs the new EXE atomically.
@@ -357,7 +363,9 @@ def uninstall(install):
     finally:
         candidate.unlink(missing_ok=True)
         temporary.unlink(missing_ok=True)
+    xeno_files.progress(85, 'Removing owned mod files, settings and backups')
     xeno_files.cleanup(install, "recomp")
+    xeno_files.progress(100, 'Removal complete')
     print("Xeno Combat Tools removed, stock executable rebuilt, and owned installer files cleaned up.")
 
 
@@ -414,6 +422,7 @@ def restore_prior_stock(install):
 
 
 def install_loadable(install, mod_only=False):
+    xeno_files.progress(10, 'Checking the game and existing installation')
     sys.path.insert(0, str(ROOT / 'src'))
     from xeno_dll_build import build_dll, install_dll, loader_fingerprint
     validate_install(install)
@@ -446,12 +455,24 @@ def install_loadable(install, mod_only=False):
         raise ValueError('An unrecorded DLL already occupies our filename; no files were changed.')
     include = install / 'app/third_party/nxrecomp/recomp/include'
     zig = install / 'app/tools/build/zig/zig.exe'
+    before = digest(install / 'xc1de_boot.exe')
+    loader_record = work / 'loader.json'
+    boot_record = work / 'boot.sha256'
+    saved_loader = json.loads(loader_record.read_text()) if loader_record.is_file() else {}
+    contract = saved_loader.get('fingerprint', [])
+    stable_loader = not prior_is_legacy and isinstance(contract, list) and len(contract) in (1, 4) and \
+        contract[0] == loader_fingerprint('Recomp', include) and saved_loader.get('exe') == before and \
+        boot_record.is_file() and boot_record.read_text().strip() == before
     candidate = work / 'payload-candidate/xeno-combat-tools.dll'
+    xeno_files.progress(25, 'Building the mod DLL')
     build_dll('Recomp', zig, include, candidate)
+    xeno_files.progress(35, 'Preparing a temporary rollback copy')
     # Scope snapshots to explicit integration files; never traverse the mods,
     # saves, runtime DLLs or global settings directories.
     names = ['app/engine/xc1de_setup.py', 'xc1de_boot.exe', 'build/install-manifest.json', 'build/link-stamp.json',
         'build/xeno-dps/boot.sha256', 'build/xeno-dps/loader.json', 'build/xeno-dps/payload.json', 'xeno-combat-tools.dll', 'xeno-combat-tools.dll.sha256']
+    if stable_loader:
+        names = [name for name in names if name not in ('xc1de_boot.exe', 'build/install-manifest.json', 'build/link-stamp.json')]
     names += ['app/engine/' + str(name) for name in PORT_FILES] + ['app/engine/' + str(BCDEC)]
     snapshot = install / 'xeno/rollback' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     snapshot.mkdir(parents=True)
@@ -466,7 +487,6 @@ def install_loadable(install, mod_only=False):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, dest)
     (snapshot / 'manifest.json').write_text(json.dumps(saved, indent=2))
-    before = digest(install / 'xc1de_boot.exe')
     try:
         if prior_is_legacy:
             if mod_only: raise ValueError('This installation needs its one-time loader upgrade first.')
@@ -477,10 +497,16 @@ def install_loadable(install, mod_only=False):
         spec = importlib.util.spec_from_file_location('xeno_current_port', install / 'app/engine/xeno_dps_port.py')
         port = importlib.util.module_from_spec(spec); spec.loader.exec_module(port)
         compatible = port.matches(install / 'xc1de_boot.exe')
+        if stable_loader and not compatible:
+            raise ValueError('The loader changed during this DLL-only update; no executable rebuild was attempted. Retry with the game closed.')
         if mod_only and not compatible:
             raise ValueError('Installed loader/sites differ; a one-time game relink is required.')
         if not compatible:
+            xeno_files.progress(40, 'Building the first-time game loader; this can take a few minutes')
             rebuild(install, install / 'app/engine/xc1de_setup.py')
+        else:
+            xeno_files.progress(80, 'Existing loader is compatible; keeping the executable')
+        xeno_files.progress(85, 'Installing the mod DLL')
         install_dll(candidate, install, previous.get('sha256'))
         record = {'sha256': digest(dll), 'target': 'Recomp', 'loader': loader_fingerprint('Recomp', include),
                   'files': {name: digest(install / name) for name in sorted(allowed_support) if (install / name).is_file()}}
@@ -500,6 +526,7 @@ def install_loadable(install, mod_only=False):
                 replace_bytes(path, (snapshot / name).read_bytes())
         print(f'Upgrade failed; prior owned integration restored from {snapshot}', file=sys.stderr)
         raise
+    xeno_files.progress(95, 'Saving preferences and cleaning temporary files')
     xeno_files.settings(install, 'recomp')
     old_backup = install / 'work/xeno-dps-xc1de-backup'
     old_script = xeno_files.safe(install, old_backup / 'xc1de_setup.py')
@@ -524,6 +551,7 @@ def install_loadable(install, mod_only=False):
             pass
     except (OSError, ValueError) as error:
         print(f'Installed successfully; temporary rollback files remain at {snapshot}: {error}')
+    xeno_files.progress(100, 'Installation complete')
 
 
 if __name__ == "__main__":

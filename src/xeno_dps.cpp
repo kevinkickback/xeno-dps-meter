@@ -1392,6 +1392,7 @@ struct ArtHintSettings {
     std::array<std::wstring, 4> labels;
     bool keepAspect = true;
     bool printedLabels = false;
+    bool operator==(const ArtHintSettings&) const = default;
 };
 
 ArtHintSettings LoadArtHintSettings(const wchar_t* ini, bool directions = false,
@@ -1493,7 +1494,7 @@ ArtGlyphs ReadArtAtlas(const std::filesystem::path& path, const std::array<int, 
         LittleEndian(footer + 24, 4) != 77) return {};
     const auto width = static_cast<int>(LittleEndian(footer + 8, 4));
     const auto height = static_cast<int>(LittleEndian(footer + 12, 4));
-    if ((width != 384 && width != 512 && width != 768) || height != width / 2) return {};
+    if ((width != 384 && width != 512 && width != 768 && width != 1024) || height != width / 2) return {};
     const auto table = LittleEndian(bytes.data() + 36, 4);
     if (table + 8 >= bytes.size() || LittleEndian(bytes.data() + table + 4, 4) != 1) return {};
     const auto entry = table + LittleEndian(bytes.data() + table, 4);
@@ -1542,6 +1543,29 @@ bool HasArtGlyphs(const ArtGlyphs& glyphs) {
 }
 
 ArtGlyphs LoadArtGlyphs(const ArtHintSettings& settings, bool directions = false) {
+#ifdef XENO_MONADO_PROMPT_PIXELS
+    if (!xc1dePort && settings.style != ArtPromptStyle::Switch) {
+        ArtGlyphs glyphs;
+        const bool ps = settings.style == ArtPromptStyle::PlayStation;
+        const std::wstring_view faces = ps ? L"×○□△" : L"ABXY";
+        constexpr std::wstring_view arrows = L"←↑↓→";
+        for (size_t i = 0; i < glyphs.size(); ++i) {
+            if (settings.labels[i].size() != 1) continue;
+            auto tile = faces.find(settings.labels[i][0]);
+            if (tile == faces.npos) {
+                tile = arrows.find(settings.labels[i][0]);
+                if (tile == arrows.npos) continue;
+                tile += 4;
+            }
+            auto& glyph = glyphs[i];
+            glyph.side = 96;
+            const auto& pixels = XenoMonadoPrompts[(ps ? 8 : 0) + tile];
+            glyph.pixels.assign(std::begin(pixels), std::end(pixels));
+            TrimArtGlyph(glyph);
+        }
+        return glyphs;
+    }
+#endif
     constexpr std::array logicalCells{5, 4, 7, 6}; // Game atlas order is X, Y, A, B.
     if (xc1dePort) {
         if (settings.style == ArtPromptStyle::PlayStation && !directions) {
@@ -1596,11 +1620,8 @@ ArtGlyphs LoadArtGlyphs(const ArtHintSettings& settings, bool directions = false
         }
     }
     constexpr auto atlas = L"menu/image/icon_button.wilay";
-    const auto overrides = Environment(L"NXRT_MONADO_BASE_OVERRIDES");
-    if (!overrides.empty()) {
-        auto glyphs = ReadArtAtlas(std::filesystem::path(overrides) / atlas, mappedCells);
-        if (HasArtGlyphs(glyphs)) return glyphs;
-    }
+    // The override atlas is fixed at launch and can belong to a different style.
+    // Switch uses original artwork; other styles use the native vector painter.
     return settings.style == ArtPromptStyle::Switch ? ReadArtAtlas(std::filesystem::path(L"romfs") / atlas, mappedCells)
                                                    : ArtGlyphs{};
 }
@@ -1676,7 +1697,35 @@ uint64_t ArtHintBank(ULONGLONG now) {
 }
 
 uint32_t RenderArtGlyphPixel(const ArtGlyph& glyph, int x, int y, int side, bool backing) {
-    const auto foreground = glyph.pixels[(y * glyph.side / side) * glyph.side + x * glyph.side / side];
+    uint32_t foreground = 0;
+    if (side < glyph.side) {
+        // Area filtering retains thin strokes when a 96px vector tile is
+        // reduced to a small badge instead of discarding source pixels.
+        const float scale = float(glyph.side) / side;
+        const float left=x*scale, right=(x+1)*scale, top=y*scale, bottom=(y+1)*scale;
+        std::array<float,4> channels{};
+        for(int yy=int(top); yy<(std::min)(int(std::ceil(bottom)),glyph.side); ++yy)
+            for(int xx=int(left); xx<(std::min)(int(std::ceil(right)),glyph.side); ++xx) {
+                const float weight=((std::min)(right,float(xx+1))-(std::max)(left,float(xx))) *
+                    ((std::min)(bottom,float(yy+1))-(std::max)(top,float(yy)));
+                const auto p=glyph.pixels[yy*glyph.side+xx];
+                for(unsigned c=0;c<4;++c) channels[c]+=((p>>(c*8))&255)*weight;
+            }
+        for(unsigned c=0;c<4;++c)
+            foreground |= uint32_t((std::clamp)(channels[c]/(scale*scale)+.5f,0.0f,255.0f)) << (c*8);
+    } else {
+        const float sx = (std::clamp)((x + .5f) * glyph.side / side - .5f, 0.0f, float(glyph.side - 1));
+        const float sy = (std::clamp)((y + .5f) * glyph.side / side - .5f, 0.0f, float(glyph.side - 1));
+        const int x0 = int(sx), y0 = int(sy), x1 = (std::min)(x0 + 1, glyph.side - 1), y1 = (std::min)(y0 + 1, glyph.side - 1);
+        const float fx = sx - x0, fy = sy - y0;
+        // Interpolate premultiplied color and alpha together to avoid dark fringes.
+        for (unsigned shift : {0U, 8U, 16U, 24U}) {
+            const auto channel = [&](int xx, int yy) { return float((glyph.pixels[yy * glyph.side + xx] >> shift) & 255); };
+            const auto top = channel(x0,y0) * (1-fx) + channel(x1,y0) * fx;
+            const auto bottom = channel(x0,y1) * (1-fx) + channel(x1,y1) * fx;
+            foreground |= uint32_t(top * (1-fy) + bottom * fy + .5f) << shift;
+        }
+    }
     if (!backing) return foreground;
     // Match the existing fallback badge's dark disk and muted warm rim. Keep
     // native glyph pixels on top, with transparent antialiased outer corners.
@@ -1852,6 +1901,7 @@ DWORD WINAPI HudThread(void*) {
     ArtHintSettings artHintSettings{};
     ArtGlyphs artGlyphs{};
     bool artHintsLoaded = false;
+    ULONGLONG artHintsCheckedAt = 0;
     std::array<HWND, 4> directionHints{};
     ArtHintSettings directionHintSettings{};
     ArtGlyphs directionGlyphs{};
@@ -1929,13 +1979,22 @@ DWORD WINAPI HudThread(void*) {
         const auto active = features.load(std::memory_order_relaxed);
         const bool showPanel = (active & PanelFeatures) != 0;
         const bool quickArts = (active & QuickArtsFeature) != 0;
-        if (quickArts && !artHintsLoaded) {
-            artHintSettings = LoadArtHintSettings(controlsFile);
-            directionHintSettings = LoadArtHintSettings(controlsFile, true);
-            artGlyphs = LoadArtGlyphs(artHintSettings);
-            directionGlyphs = LoadArtGlyphs(directionHintSettings, true);
-            artHintsLoaded = true;
-            Status("art-prompts", HasArtGlyphs(artGlyphs) ? "game-art" : "text-fallback");
+        if (quickArts && (!artHintsLoaded || GetTickCount64() - artHintsCheckedAt >= 250)) {
+            artHintsCheckedAt = GetTickCount64();
+            const auto nextFaces = LoadArtHintSettings(controlsFile);
+            const auto nextDirections = LoadArtHintSettings(controlsFile, true);
+            if (!artHintsLoaded || !(nextFaces == artHintSettings) || !(nextDirections == directionHintSettings)) {
+                for (auto* windows : {&artHints, &directionHints}) for (auto& hint : *windows) {
+                    if (IsWindow(hint)) DestroyWindow(hint);
+                    hint = nullptr;
+                }
+                artHintSettings = nextFaces;
+                directionHintSettings = nextDirections;
+                artGlyphs = LoadArtGlyphs(artHintSettings);
+                directionGlyphs = LoadArtGlyphs(directionHintSettings, true);
+                artHintsLoaded = true;
+                Status("art-prompts", HasArtGlyphs(artGlyphs) ? "game-art" : "text-fallback");
+            }
         }
         const bool wantHotkeys = foreground && showPanel && quickKeyboardAvailable;
         if (wantHotkeys != hotkeysActive) {

@@ -43,6 +43,10 @@ def build_dll(target, zig, include, output):
         *sorted((ROOT / 'third_party/nxrt').glob('*.h')), ROOT / 'third_party/nxrt/hooks.cpp', include / 'nxrecomp/ctx.h']
     identity = hashlib.sha256(json.dumps({'target': target, 'sources': [file_hash(p) for p in files]}, sort_keys=True).encode()).hexdigest()
     output.parent.mkdir(parents=True, exist_ok=True)
+    prompt_header = None
+    if target == 'Monado':
+        prompt_header = monado_prompts(output.parent)
+        identity = hashlib.sha256((identity + file_hash(prompt_header)).encode()).hexdigest()
     build_header = output.parent / 'xeno_payload_build.h'
     build_header.write_text(f'#define XENO_PAYLOAD_ID "{identity}"\n')
     pending = output.with_name(output.stem + '.pending.dll')
@@ -53,6 +57,7 @@ def build_dll(target, zig, include, output):
         '-fno-exceptions', '-fno-rtti', '-Wl,--strip-debug',
         '-I' + str(include), '-I' + str(ROOT / 'third_party'), '-include', str(build_header)]
     if target == 'Recomp': command.append('-DXENO_DPS_XC1DE')
+    if prompt_header: command += ['-include', str(prompt_header)]
     subprocess.run(command + [str(ROOT / 'xeno_payload.cpp'), '-luser32', '-lgdi32', '-o', str(pending)],
                    check=True, env=env)
     if set(runtime_exports(pending)) != {'XenoCombatQueryV1'}:
@@ -60,6 +65,30 @@ def build_dll(target, zig, include, output):
     os.replace(pending, output)
     print(f'Built {target} DLL: {output}', flush=True)
     return identity
+
+
+def monado_prompts(destination):
+    """Embed Monado's own vector badges, without launch-time atlas compression."""
+    import importlib.util
+    painter = ROOT / 'third_party/monado/prompts.py'
+    header = destination / 'xeno_monado_prompts.h'
+    identity = hashlib.sha256(painter.read_bytes() + b'96-premultiplied-v1').hexdigest()
+    if header.is_file() and header.read_text().startswith('// ' + identity + '\n'):
+        return header
+    spec = importlib.util.spec_from_file_location('monado_prompts', painter)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    lines = ['// ' + identity, '#define XENO_MONADO_PROMPT_PIXELS 1',
+             'constexpr unsigned XenoMonadoPrompts[16][96*96] = {']
+    for style, faces in [('xbox', ['A', 'B', 'X', 'Y']),
+                         ('playstation', ['@cross', '@circle', '@square', '@triangle'])]:
+        for label in faces + ['@left', '@up', '@down', '@right']:
+            pixels = module.icon(style, label, 96, 96)
+            values = [(a << 24) | (r*a//255 << 16) | (g*a//255 << 8) | b*a//255 for r,g,b,a in pixels]
+            lines.append('{' + ','.join(hex(p) for p in values) + '},')
+    lines.append('};')
+    header.write_text('\n'.join(lines) + '\n')
+    return header
 
 
 def install_dll(candidate, install, previous_hash=None):

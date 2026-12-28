@@ -15,8 +15,8 @@
 Supports **Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4** on Windows x64, with a completed **Nintendo Switch 2 Edition 2.0.0** setup.
 
 1. Close the game and extract `Xeno-Combat-Tools-*.zip`. [Published downloads](https://github.com/kevinkickback/xeno-dps-meter/releases/latest)
-2. Run **Install Xeno Combat Tools.cmd**, choose your recomp, and select the folder containing `xcde.exe` or `xc1de_boot.exe`.
-3. Start through your usual launcher. On Monado Next, use the installed profile and enable **Quick Arts**, **Show DPS Meter**, or **Show Combo Arts Cooldowns** under **F1 → Cheats → Xeno Combat Tools**. Recomp enables these features after installation.
+2. Run **Install Xeno Combat Tools.cmd**, choose the target, and select **`xcde.exe`** or **`xc1de_boot.exe`** itself. Monado Next usually keeps its game EXE inside **Game files**.
+3. Start through your usual launcher. Fresh installs enable **Quick Arts**, **Show DPS Meter**, and **Show Combo Arts Cooldowns**. On Monado Next, use the installed profile; change features under **F1 → Cheats → Xeno Combat Tools**. Updates preserve saved choices.
 
 Rerun the installer with the game closed to update. Compatible updates replace only the mod DLL and checksum; changed loader interfaces or hook sites need another loader build. Run **Uninstall Xeno Combat Tools.cmd** to remove it. See [installation, settings and troubleshooting](installation.md) for both targets.
 
@@ -35,7 +35,7 @@ The meter remembers its position, hides in menus and detected cutscenes, and kee
 
 One `[Controls] QuickArts=1` setting in `xeno.ini` controls direct input, native prompts and diamonds together on both targets. **F2** or **hold Select/View/−, then click R3** toggles it live and saves the preference; no restart is needed. Select alone keeps its stock tap action on release. On Monado Next, **F1 → Cheats → Xeno Combat Tools → Quick Arts** remains the master enable, just as the meter switches do; the shortcut pauses/resumes Quick Arts underneath it without changing its checkbox. [Settings and conflict checks](installation.md#target-settings)
 
-Native D-pad glyphs have a dark backing so they remain readable over white Art icons.
+Native D-pad glyphs have a dark backing so they remain readable over white Art icons. Monado Xbox/PlayStation badges use its native vector painter at higher resolution; filtered scaling smooths their edges.
 
 | Position | Left diamond | Right diamond (Switch / Xbox) |
 |---|---|---|
@@ -44,7 +44,7 @@ Native D-pad glyphs have a dark backing so they remain readable over white Art i
 | Bottom | D-pad Down | B / A |
 | Right | D-pad Right | A / B |
 
-Assignments follow the equipped palette's visual order, skipping Talent. Native glyphs follow controller mappings loaded at launch. A press selects and confirms once through the game's existing Art processing. Holding does not repeat; diagonals and simultaneous shortcuts are ignored. Native cooldown, target and range restrictions still apply. Shortcuts become available during Engage's approach, before the first attack.
+Assignments follow the equipped palette's visual order, skipping Talent. Native glyphs follow controller style and mapping changes during play. A press selects and confirms once through the game's existing Art processing. Holding does not repeat; diagonals and simultaneous shortcuts are ignored. Native cooldown, target and range restrictions still apply. Shortcuts become available during Engage's approach, before the first attack.
 
 Hold **LT + RT / ZL + ZR** to focus the center without using it. Use native **Up/Down** to select and **A / Confirm** to activate Talent, Monado or another center action. Stock modifier menus stay closed; direct Arts resume after both triggers are released. Either trigger alone retains native modifier controls. **L/R** target cycling stays native.
 

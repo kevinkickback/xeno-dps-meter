@@ -37,8 +37,9 @@ def digest(path):
 
 def fingerprint():
     include = SOURCE.parent.parent / 'third_party/nxrecomp/recomp/include'
-    return [loader_fingerprint('Recomp', include), digest(Path(__file__)), digest(SIGNATURES),
-            digest(SOURCE.parent / 'xeno_hook_build.py')]
+    # Only the compiled host/interface contract requires an executable relink.
+    # Installer, validation and payload edits do not change that interface.
+    return [loader_fingerprint('Recomp', include)]
 
 
 def verify_runtime(install, packaged_runtime):
@@ -127,8 +128,13 @@ def marker(exe):
 def matches(exe):
     stamp = marker(exe)
     record = exe.parent / 'build/xeno-dps/loader.json'
-    return stamp.is_file() and record.is_file() and stamp.read_text(encoding="ascii").strip() == digest(exe) and \
-        json.loads(record.read_text()).get('fingerprint') == fingerprint()
+    if not stamp.is_file() or not record.is_file(): return False
+    saved = json.loads(record.read_text())
+    contract = saved.get('fingerprint')
+    # Older records also hashed three Python build helpers. Accept their
+    # unchanged loader contract only with the recorded executable hash intact.
+    return isinstance(contract, list) and len(contract) in (1, 4) and contract[0] == fingerprint()[0] and \
+        stamp.read_text(encoding="ascii").strip() == saved.get('exe') == digest(exe)
 
 
 def install_boot(candidate, exe):

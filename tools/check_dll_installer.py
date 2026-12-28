@@ -71,7 +71,16 @@ def main():
             exe_before = exe.read_bytes()
             backup_before = (backup / 'xc1de_setup.py').read_bytes()
             payload[0] = b'updated DLL'
-            with patch.object(deploy, 'rebuild', side_effect=AssertionError('DLL update tried to relink')):
+            loader_record = run / 'build/xeno-dps/loader.json'
+            record = json.loads(loader_record.read_text())
+            record['fingerprint'] += ['old adapter hash', 'old signature hash', 'old build helper hash']
+            loader_record.write_text(json.dumps(record))
+            copy_file = shutil.copy2
+            def copy_without_exe(source, destination, *args, **kwargs):
+                assert Path(source) != exe, 'Compatible DLL update copied the large unchanged executable'
+                return copy_file(source, destination, *args, **kwargs)
+            with patch.object(deploy, 'rebuild', side_effect=AssertionError('DLL update tried to relink')), \
+                 patch.object(shutil, 'copy2', side_effect=copy_without_exe):
                 deploy.install_loadable(run, mod_only=True)
             assert exe.read_bytes() == exe_before
             assert (backup / 'xc1de_setup.py').read_bytes() == backup_before

@@ -2,6 +2,7 @@
 param([Parameter(Mandatory=$true)][string]$Python)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $projectRoot 'installer/Progress.ps1')
 $fixtureParent = Join-Path $projectRoot 'obj/monado-uninstall-checks'
 $install = [IO.Path]::GetFullPath((Join-Path $fixtureParent ([Guid]::NewGuid().ToString('N'))))
 [IO.Directory]::CreateDirectory((Join-Path $install 'xeno')) > $null

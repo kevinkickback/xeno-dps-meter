@@ -80,6 +80,17 @@ def main():
         put('xeno.ini', b'[Controls]\nQuickArts=1\nDirectArts=0\nDiamondArts=0\n')
         owned.settings(root, 'monado')
         assert (root / 'xeno.ini').read_bytes() == b'[Controls]\nQuickArts=1\n'
+        put('monado-data/profiles/New/mods/Xeno Combat Tools/cheats/BB7B2F62784F5FAA.txt')
+        selected = put('monado-data/profiles/New/mods/.cheats_enabled.tsv', b'\xef\xbb\xbfOther Mod\tKeep\r\n')
+        disabled = put('monado-data/profiles/New/mods/.disabled.txt', b'Other Mod\r\nXeno Combat Tools\r\n')
+        owned.monado_defaults(root, 'New')
+        rows = selected.read_bytes()
+        assert rows.startswith(b'\xef\xbb\xbfOther Mod\tKeep\r\n')
+        for title in (b'Show DPS Meter', b'Show Combo Arts Cooldowns', b'Quick Arts'):
+            assert rows.count(b'Xeno Combat Tools\t' + title + b'\r\n') == 1
+        assert disabled.read_bytes() == b'Other Mod\r\n'
+        owned.monado_defaults(root, 'New')
+        assert selected.read_bytes() == rows
     print('PASS: xeno.ini/state migration, complete owned cleanup, and preservation of saves, cheats and unknown files')
 
 

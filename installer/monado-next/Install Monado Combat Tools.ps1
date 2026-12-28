@@ -13,6 +13,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../Progress.ps1')
 $release = '0.3.1'
 $payloadRevision = 8
 $launcherSettings = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Monado Next/launcher.json'
@@ -175,6 +176,7 @@ function Remove-OwnedCombatPackage([string]$folder) {
 $lock = [Threading.Mutex]::new($false, 'Local\MonadoNextPartyDpsInstaller')
 $ownsLock = $false
 try {
+    Write-XenoStage 10 'Checking Monado Next and saved installation'
     try { $ownsLock = $lock.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $ownsLock = $true }
     if (!$ownsLock) { throw 'Another Xeno Combat Tools installation is in progress.' }
@@ -243,10 +245,12 @@ try {
         if ($BuildOnly) { throw 'Choose either -BuildOnly or -Uninstall.' }
         if (!$previous) { throw 'There is no installation record to uninstall.' }
         Assert-GameClosed
+        Write-XenoStage 25 'Restoring the original executable'
         if ($currentHash -ne $stockHash) { Install-Executable $original }
         if ($currentMarker -ne $stockMarker) { Write-AtomicText $marker "$stockMarker`n" }
         if ($priorDllHash) { Remove-Item -LiteralPath $dllLive }
         if ($priorPinExists) { Remove-Item -LiteralPath $pinLive }
+        Write-XenoStage 60 'Removing Combat Tools profile entries'
         foreach ($installedProfile in @($previous.Profiles)) {
             foreach ($name in $packageName, $legacyName) {
                 $mod = Join-Path $install "monado-data/profiles/$installedProfile/mods/$name"
@@ -263,6 +267,7 @@ try {
             if (@(Get-ChildItem -LiteralPath $retired -Force).Count -eq 0) { [IO.Directory]::Delete($retired) }
         }
         if ((Hash $runtime) -ne $runtimeHash) { throw 'The runtime DLL changed outside this installer during the operation.' }
+        Write-XenoStage 85 'Cleaning up mod settings and backups'
         & $python -B $fileManager --install $install --target monado --action cleanup
         if ($LASTEXITCODE) { throw 'Stock restored, but some mod files could not be cleaned up. See the error above.' }
         Write-Output 'Original executable restored; owned mod files, settings and backups removed.'
@@ -282,14 +287,19 @@ try {
     if ($LASTEXITCODE) { throw 'Could not validate the DLL loader contract.' }
     $needsLoader = !$previous -or $currentHash -eq $stockHash -or $previous.LoaderFingerprint -ne $loaderFingerprint
     if ($UpdateModOnly -and $needsLoader) { throw 'This installation needs its one-time loader upgrade before DLL-only updates.' }
+    Write-XenoStage 30 'Building the mod DLL'
     & $python -B $dllBuilder --target Monado --zig $zig --include $include --output $dllCandidate
     if ($LASTEXITCODE) { throw 'The mod DLL build failed; the installed game is unchanged.' }
     $dllHash = Hash $dllCandidate
     if ($BuildOnly -or $Rebuild -or $needsLoader) {
+        Write-XenoStage 45 'Building the first-time game loader; this can take a few minutes'
         & $python -X utf8 @buildArgs
         if ($LASTEXITCODE) { throw 'The local loader executable could not be rebuilt.' }
         $meterHash = Hash $candidate
-    } else { $meterHash = $currentHash }
+    } else {
+        $meterHash = $currentHash
+        Write-XenoStage 65 'Existing loader is compatible; keeping the executable'
+    }
     if ($BuildOnly) {
         Write-Output "Prepared $candidate"
         return
@@ -316,6 +326,7 @@ try {
     $selectionFiles = @{}
     $changedSelections = [Collections.Generic.List[string]]::new()
     $migrate = Test-Path -LiteralPath $legacy
+    $freshPackage = !$migrate -and !(Test-Path -LiteralPath $mod)
     $migrated = $false
     $upgrade = $false
     $cheatReplaced = $false
@@ -351,6 +362,15 @@ try {
             }
         }
     }
+    if ($freshPackage) {
+        foreach ($file in '.cheats_enabled.tsv', '.disabled.txt') {
+            $path = Join-Path $modsRoot $file
+            if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "The profile selection file is a link: $path"
+            }
+            $selectionFiles[$path] = if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::ReadAllText($path) } else { $null }
+        }
+    }
     $registered = @(@($previous.Profiles) + @($Profile) | Where-Object { $_ } | Select-Object -Unique)
     $priorExecutable = $original
     $priorManifest = if (Test-Path -LiteralPath $manifest) { Get-Content -LiteralPath $manifest -Raw }
@@ -377,6 +397,7 @@ try {
         Profiles = $registered
     } | ConvertTo-Json) + "`n"
     try {
+        Write-XenoStage 75 'Applying Combat Tools and preserving existing mods'
         if ($needsLoader -and $previous -and !$previous.LoaderFingerprint) {
             # Restore only this mod's recorded prior executable, retaining all
             # profile packages, selections, saves, assets and runtime DLLs.
@@ -423,6 +444,12 @@ try {
             & $python -X utf8 (Join-Path $package 'tools/local_data.py') $install import-cheats $Profile $packageName $cheat
             if ($LASTEXITCODE) { throw 'Monado Next rejected the Xeno Combat Tools profile entry.' }
         }
+        if ($freshPackage) {
+            Write-XenoStage 85 'Enabling Quick Arts, DPS and cooldowns for this new installation'
+            foreach ($path in $selectionFiles.Keys) { if (!$changedSelections.Contains($path)) { $changedSelections.Add($path) } }
+            & $python -B $fileManager --install $install --target monado --action defaults --profile $Profile
+            if ($LASTEXITCODE) { throw 'Could not enable the new Combat Tools defaults.' }
+        }
     } catch {
         $installError = $_
         $rollbackErrors = [Collections.Generic.List[string]]::new()
@@ -433,7 +460,10 @@ try {
             Invoke-RollbackStep 'Package folder' { [IO.Directory]::Move($mod, $legacy) } $rollbackErrors
         }
         foreach ($path in $changedSelections) {
-            Invoke-RollbackStep "Profile selection $path" { Write-AtomicText $path $selectionFiles[$path] } $rollbackErrors
+            Invoke-RollbackStep "Profile selection $path" {
+                if ($null -eq $selectionFiles[$path]) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path } }
+                else { Write-AtomicText $path $selectionFiles[$path] }
+            } $rollbackErrors
         }
         Invoke-RollbackStep 'Executable' {
             $now = Hash $game
@@ -474,7 +504,8 @@ try {
         }
         throw $installError
     }
-    Write-Output "Installed in the '$Profile' profile. Use the normal Play button and choose the Xeno Combat Tools options under F1 > Cheats."
+    Write-XenoStage 95 'Saving preferences'
+    Write-Output "Installed in the '$Profile' profile. New installs have all features enabled; use F1 > Cheats > Xeno Combat Tools to change them."
     if (!$needsLoader -and !$Rebuild) { Write-Output 'DLL-only update complete; the game executable is unchanged.' }
     & $python -B $fileManager --install $install --target monado --action settings
     if ($LASTEXITCODE) { throw 'The mod was installed, but its settings could not be migrated.' }

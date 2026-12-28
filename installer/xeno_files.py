@@ -9,6 +9,39 @@ import re
 import shutil
 
 
+def progress(percent, message):
+    if os.environ.get('XENO_INSTALL_PROGRESS') == '1':
+        print(f'@xeno-progress {percent} {message}', flush=True)
+    else:
+        filled = max(0, min(20, percent // 5))
+        print(f'[{"=" * filled}{" " * (20 - filled)}] {percent:3}%  {message}', flush=True)
+
+
+def monado_defaults(root, profile):
+    if not profile or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}', profile) or profile.endswith((' ', '.')):
+        raise ValueError('Invalid Monado profile name.')
+    mods = safe(root, root / 'monado-data/profiles' / profile / 'mods')
+    if not (mods / 'Xeno Combat Tools/cheats/BB7B2F62784F5FAA.txt').is_file():
+        raise ValueError('Install the Combat Tools package before selecting its defaults.')
+    selected = safe(root, mods / '.cheats_enabled.tsv')
+    data = selected.read_bytes() if selected.exists() else b''
+    bom = b'\xef\xbb\xbf' if data.startswith(b'\xef\xbb\xbf') else b''
+    body = data[len(bom):]
+    eol = b'\r\n' if b'\r\n' in body else b'\n'
+    choices = (b'Show DPS Meter', b'Show Combo Arts Cooldowns', b'Quick Arts')
+    rows = [b'Xeno Combat Tools\t' + title for title in choices]
+    kept = [line for line in body.splitlines(keepends=True) if line.rstrip(b'\r\n') not in rows]
+    body = b''.join(kept)
+    if body and not body.endswith((b'\n', b'\r')): body += eol
+    selected.write_bytes(bom + body + eol.join(rows) + eol)
+    disabled = safe(root, mods / '.disabled.txt')
+    if disabled.is_file():
+        data = disabled.read_bytes()
+        bom = b'\xef\xbb\xbf' if data.startswith(b'\xef\xbb\xbf') else b''
+        disabled.write_bytes(bom + b''.join(line for line in data[len(bom):].splitlines(keepends=True)
+            if line.rstrip(b'\r\n') != b'Xeno Combat Tools'))
+
+
 def safe(root, path):
     root = root.resolve()
     if path.is_symlink() or path.resolve() != path.absolute() or not path.resolve().is_relative_to(root):
@@ -205,12 +238,15 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--install', type=Path, required=True)
     parser.add_argument('--target', choices=('recomp', 'monado'), required=True)
-    parser.add_argument('--action', choices=('settings', 'migrate', 'cleanup'), required=True)
+    parser.add_argument('--action', choices=('settings', 'migrate', 'cleanup', 'defaults'), required=True)
+    parser.add_argument('--profile')
     args = parser.parse_args()
     root = args.install.resolve(strict=True)
     if args.action == 'migrate':
         migrate_monado(root)
     elif args.action == 'settings':
         settings(root, args.target)
+    elif args.action == 'defaults':
+        monado_defaults(root, args.profile)
     else:
         cleanup(root, args.target)
