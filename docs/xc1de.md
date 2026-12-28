@@ -8,7 +8,7 @@ This adapter targets MorpheusCode117’s **XC1DE NS2 Recomp 0.0.4** Windows pack
 
 ## Local deployment
 
-With the game closed, run **Install Xeno Combat Tools.cmd**, choose **XC1DE NS2 Recomp**, and select its game folder. The installer runs an offline rebuild and saves the original setup script, boot executable, and build manifest under `work/xeno-dps-xc1de-backup` in the installation.
+With the game closed, run **Install Xeno Combat Tools.cmd**, choose **XC1DE NS2 Recomp**, and select its game folder. The first installation runs an offline loader rebuild; compatible later updates rebuild only the mod DLL. It saves the original setup script, boot executable, and build manifest under `work/xeno-dps-xc1de-backup` in the installation.
 
 For an offline rebuild that skips game and shader startup, run the following from the game folder:
 
@@ -16,6 +16,12 @@ For an offline rebuild that skips game and shader startup, run the following fro
 & .\app\tools\python\python.exe -u -B app\engine\xc1de_setup.py --repo app --install . --exefs exefs --skip ingest,shaders,done
 ```
 
-The adapter verifies the base and active patched ExeFS instructions, merges declarative hook sites into an isolated nxrecomp lift, then recompiles affected objects and links the native hook bridge against the existing runtime. Generated game C++ receives only the lifter's standard callouts. The stock runtime's handlers run before the mod's registered callbacks. The adapter checks that the package runtime matches the installed DLL and leaves the installed DLL in place. It reads finalized damage after the verified party-damage cheat routines. A patch that changes a guarded instruction in an unrecognized way stops the rebuild with the conflicting offset. See [native hook integration](native-hooks.md).
+The adapter verifies the base and active patched ExeFS instructions, merges declarative hook sites into an isolated nxrecomp lift, then recompiles affected objects and links the small DLL loader against the existing runtime. The mod implementation and hook registry live in `xeno-combat-tools.dll`. Generated game C++ receives only the lifter's standard callouts. The stock runtime's handlers run before the mod's registered callbacks. The adapter checks that the package runtime matches the installed DLL and leaves the installed DLL in place. It reads finalized damage after the verified party-damage cheat routines. A patch that changes a guarded instruction in an unrecognized way stops the rebuild with the conflicting offset. See [native hook integration](native-hooks.md).
 
 To remove the meter, run **Uninstall Xeno Combat Tools.cmd**. It restores the original setup script and rebuilds the stock executable from the current cheat selection while preserving the existing runtime DLL.
+
+## Updating the DLL
+
+Close the game and rerun the installer. If the loader and hook contract still match, the executable remains unchanged. `--update-mod-only` on `installer/xc1de/deploy.py` requires this fast path and refuses an incompatible loader.
+
+Recognized older linked installations are backed up, restored through the stock setup with the current other-mod/cheat selections, and then upgraded. Cleanup uses exact owned filenames and known hashes; unknown setup, executable, DLL or recorded source edits stop the operation. If installation fails, the recorded prior integration is restored. The installer does not remove other mod folders or change their selections. See [DLL updates and migration](dll-mod.md).

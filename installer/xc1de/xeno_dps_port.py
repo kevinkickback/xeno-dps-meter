@@ -10,9 +10,11 @@ import subprocess
 
 from xeno_dps_signatures import GUEST_SIGNATURES, verify_main
 from xeno_hook_build import prepare_sites, bridge_import_library
+from xeno_dll_build import loader_fingerprint
 
 
 SOURCE = Path(__file__).with_name("xeno_dps_meter.cpp")
+LOADER = SOURCE.with_name("xeno_loader.cpp")
 SIGNATURES = Path(__file__).with_name("xeno_dps_signatures.py")
 # Morpheus Cheat Manager collection's direct and linked code cave pairs.
 # Check both caves as a pair so an arbitrary rewrite at the original store is rejected.
@@ -34,10 +36,9 @@ def digest(path):
 
 
 def fingerprint():
-    return [digest(path) for path in (Path(__file__), SOURCE, SIGNATURES,
-        SOURCE.parent / 'xeno_hook_build.py', SOURCE.parent / 'xeno_hook_sites.def', SOURCE.parent / 'xeno_hook_words.json',
-        SOURCE.parent / 'xeno_hooks.h', SOURCE.parent / "third_party/bcdec/bcdec.h",
-        *sorted((SOURCE.parent / 'third_party/nxrt').glob('*')))]
+    include = SOURCE.parent.parent / 'third_party/nxrecomp/recomp/include'
+    return [loader_fingerprint('Recomp', include), digest(Path(__file__)), digest(SIGNATURES),
+            digest(SOURCE.parent / 'xeno_hook_build.py')]
 
 
 def verify_runtime(install, packaged_runtime):
@@ -125,7 +126,9 @@ def marker(exe):
 
 def matches(exe):
     stamp = marker(exe)
-    return stamp.is_file() and stamp.read_text(encoding="ascii").strip() == digest(exe)
+    record = exe.parent / 'build/xeno-dps/loader.json'
+    return stamp.is_file() and record.is_file() and stamp.read_text(encoding="ascii").strip() == digest(exe) and \
+        json.loads(record.read_text()).get('fingerprint') == fingerprint()
 
 
 def install_boot(candidate, exe):
@@ -135,6 +138,7 @@ def install_boot(candidate, exe):
     pending.write_text(checksum + "\n", encoding="ascii")
     os.replace(candidate, exe)
     os.replace(pending, stamp)
+    (stamp.parent / "loader.json").write_text(json.dumps({"exe": checksum, "fingerprint": fingerprint()}))
 
 
 def runtime_imports(install, zig):

@@ -1,0 +1,60 @@
+{
+  "xeno_dps_port.py": [
+    "59ba37e8ea1e0543c9a008786570cb4ef5bede4a3b7016ecef91a94bfaa1fb55",
+    "72c329e23d6daf8bc6d0206ad78c378e9604006d6fcb0c722d1ced5486c76640",
+    "ae33cd32202eb173890ba3f59828ed86fe4cec8c5cc69c486b9cb415cc645a0d",
+    "c5511f8f2d81e48293d4e224435aaa852be186cf59ff18bfc95b48e0b42fa88c"
+  ],
+  "xeno_dps_signatures.py": [
+    "053876959535fa9ec5832b6ff2b952c3ebe53b76b9ea33f5ce6b6682bed1655d",
+    "1d671703acbe0de22dd299bd6e817cccfaa766c9fd7cc18c0ca7aef847c0e28e",
+    "8e4bc13a2af3f23100abd83df6068080f53bdd69decf9d080566f66ff91051f2",
+    "d249cbd1f800362cb4352681f566c8577feea34a1c4d20ab0f949153a323fcd8"
+  ],
+  "xeno_dps_meter.cpp": [
+    "176e8ef08c48e27be9fdcdda801ffa372a34345eb9c97f1a6db90caa85261ca9",
+    "665b69bca29125ac1b3931ea5c5f8fb14a21a725327a9acf2280f5ead8c77e21",
+    "b489803fe730346837102d6542d93e1c5a7af65d28db682a10f3866eda06ae74",
+    "cb4bc758d36d54cbff7eedcc0304dc862f791705b7a1d1444d67ee06508f3aaf"
+  ],
+  "xeno_hook_build.py": [
+    "9596c3f0173a4f94daf7b1025d57e1b3c853b82c38b97d2ebecfee3b4b891940",
+    "e423a6f42bda4a6b88a5d3a17c5186994ed0e775eb9cbb9c78bb5aaf06242fb1"
+  ],
+  "xeno_hook_sites.def": [
+    "1ab60fa16a6614b8832ec7a82e6fe319cc8398e7563a0e5f574e2119f47c7d08",
+    "6b26c0063597bf1e3c479fc817e992ea93636b0031b212a3e8cdb18d6d26c0be"
+  ],
+  "xeno_hook_words.json": [
+    "ac4c68bf4729dd2e05c456c52fca67d3c1c6486ff86028d9a791a951620850b8",
+    "bd46190527a0359a703f47309288537e0b50b94801fa5bb602b4cb74f1cfbc42"
+  ],
+  "xeno_hooks.h": [
+    "85e72dbecbb2e0ec9043799dd6d0fd3d07d8fa1de8656c0c61d8b7ab1e7fd86f",
+    "d9866906c2599f215613a59cf10a365b44635001dfeacaa9dfa7e80a1d4861d0"
+  ],
+  "third_party/bcdec/bcdec.h": [
+    "134520764d96f70a27db814173616c89ad85db95fbd3328417c7a8c77e7ca189",
+    "867d2f6b13ec64c9fd807e3c7709c113feeff2a67d30d9ee333895cabb2ee7db"
+  ],
+  "third_party/nxrt/abi.h": [
+    "53cdfc484b6444efaedd181fc4d449d3f922226fe5f17490f12a44fb281e63c4",
+    "ce5cf9a5082ff882fa49f878978f92fa86980bbdfa460d119ac4de878c2ace9a"
+  ],
+  "third_party/nxrt/hooks.h": [
+    "6c688032bda0313fd39f403821102160bebdb5a21295407290c088600701e17e",
+    "b3736173156a1159614d32fa07fb109fa2a67778b224aed8db868bd9fee4e880"
+  ],
+  "third_party/nxrt/hooks.cpp": [
+    "359ad4f4bf252142c3e158a28b4667b2fbd719312e22092a4bd1128a5ed48086",
+    "8ab1a08bc0baaafc71dbd4505ddb3887cd14f5d2971f17b58f1ae5c0df0d93de"
+  ],
+  "third_party/nxrt/log.h": [
+    "e50c742d0e1642ea6b70cd075ac4e8c42b8447f227fbd4a178f4e05e3e9c34c9",
+    "f5bfbfcc6b2277162b372e098e7fdd0e38d2d5621a5b739d05fb92e00229cead"
+  ],
+  "third_party/nxrt/NOTICE.md": [
+    "00e940d64ee013d813e6a3fb9a23f11e23514a5659dba1de0c385b565c2b852d",
+    "a97d839fc5f269c8408058d46f08928a4a7ffcafd9f177b0c826f1946a647579"
+  ]
+}

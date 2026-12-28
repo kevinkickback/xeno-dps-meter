@@ -8,12 +8,13 @@ param(
     [switch]$Interactive,
     [switch]$BuildOnly,
     [switch]$Rebuild,
+    [switch]$UpdateModOnly,
     [switch]$Uninstall
 )
 
 $ErrorActionPreference = 'Stop'
 $release = '0.3.1'
-$payloadRevision = 7
+$payloadRevision = 8
 $launcherSettings = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Monado Next/launcher.json'
 if (Test-Path -LiteralPath $launcherSettings -PathType Leaf) {
     $launcherSettings = Get-Content -LiteralPath $launcherSettings -Raw | ConvertFrom-Json
@@ -136,6 +137,16 @@ function Install-Executable([string]$source) {
     }
 }
 
+function Install-ModDll([string]$source) {
+    $temp = Join-Path $install ("xeno-combat-tools.$([Guid]::NewGuid().ToString('N')).tmp")
+    try {
+        Copy-Item -LiteralPath $source -Destination $temp
+        if ((Hash $temp) -ne (Hash $source)) { throw 'The staged mod DLL checksum differs.' }
+        Move-AtomicFile $temp (Join-Path $install 'xeno-combat-tools.dll')
+        Write-AtomicText (Join-Path $install 'xeno-combat-tools.dll.sha256') ((Hash $source).ToLowerInvariant() + "`n")
+    } finally { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp } }
+}
+
 function Invoke-RollbackStep([string]$label, [scriptblock]$action, [Collections.Generic.List[string]]$failures) {
     try { & $action }
     catch { $failures.Add(("{0}: {1}" -f $label, $_.Exception.Message)) }
@@ -189,12 +200,30 @@ try {
         throw 'The original launcher hook marker backup has unexpected content.'
     }
 
+    $dllLive = Join-Path $install 'xeno-combat-tools.dll'
+    $pinLive = Join-Path $install 'xeno-combat-tools.dll.sha256'
+    $priorPinExists = Test-Path -LiteralPath $pinLive -PathType Leaf
+    $priorDllHash = if (Test-Path -LiteralPath $dllLive -PathType Leaf) { Hash $dllLive }
+    if ($priorDllHash -and (!$previous -or !$previous.PayloadDllSha256 -or $priorDllHash -ne $previous.PayloadDllSha256)) {
+        throw 'A DLL not recorded as ours occupies xeno-combat-tools.dll. It will not be overwritten or removed.'
+    }
+    if ((Test-Path -LiteralPath $dllLive) -and ((Get-Item -LiteralPath $dllLive).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The mod DLL path is redirected; nothing will be overwritten.'
+    }
+    if ($priorPinExists -and (!$priorDllHash -or (Get-Content -LiteralPath $pinLive -Raw).Trim() -ine $priorDllHash)) {
+        throw 'An unrecorded checksum file will not be overwritten or removed.'
+    }
+    if ($priorPinExists -and ((Get-Item -LiteralPath $pinLive).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The checksum path is redirected; nothing will be changed.'
+    }
     if ($Uninstall) {
         if ($BuildOnly) { throw 'Choose either -BuildOnly or -Uninstall.' }
         if (!$previous) { throw 'There is no installation record to uninstall.' }
         Assert-GameClosed
         if ($currentHash -ne $stockHash) { Install-Executable $original }
         if ($currentMarker -ne $stockMarker) { Write-AtomicText $marker "$stockMarker`n" }
+        if ($priorDllHash) { Remove-Item -LiteralPath $dllLive }
+        if ($priorPinExists) { Remove-Item -LiteralPath $pinLive }
         foreach ($installedProfile in @($previous.Profiles)) {
             foreach ($name in $packageName, $legacyName) {
                 $mod = Join-Path $install "monado-data/profiles/$installedProfile/mods/$name"
@@ -218,13 +247,22 @@ try {
         '--baseline', $baseline, '--original-sha256', $stockHash)
     if (Test-Path -LiteralPath $original -PathType Leaf) { $buildArgs += @('--original', $original) }
     $candidate = Join-Path $projectRoot 'stage/xcde.dps-next.exe'
-    if ($BuildOnly -or $Rebuild -or !$previous -or $currentHash -eq $stockHash -or $previous.PackageVersion -ne $release -or $previous.PayloadRevision -ne $payloadRevision) {
+    $dllCandidate = Join-Path $projectRoot 'stage/monado/xeno-combat-tools.dll'
+    $zig = Join-Path $baseline 'tools/build/zig/zig.exe'
+    $include = Join-Path $baseline 'third_party/nxrecomp/recomp/include'
+    $dllBuilder = Join-Path $projectRoot 'src/xeno_dll_build.py'
+    $loaderFingerprint = & $python -B $dllBuilder --target Monado --zig $zig --include $include --fingerprint-only
+    if ($LASTEXITCODE) { throw 'Could not validate the DLL loader contract.' }
+    $needsLoader = !$previous -or $currentHash -eq $stockHash -or $previous.LoaderFingerprint -ne $loaderFingerprint
+    if ($UpdateModOnly -and $needsLoader) { throw 'This installation needs its one-time loader upgrade before DLL-only updates.' }
+    & $python -B $dllBuilder --target Monado --zig $zig --include $include --output $dllCandidate
+    if ($LASTEXITCODE) { throw 'The mod DLL build failed; the installed game is unchanged.' }
+    $dllHash = Hash $dllCandidate
+    if ($BuildOnly -or $Rebuild -or $needsLoader) {
         & $python -X utf8 @buildArgs
-        if ($LASTEXITCODE) { throw 'The local DPS executable could not be rebuilt.' }
+        if ($LASTEXITCODE) { throw 'The local loader executable could not be rebuilt.' }
         $meterHash = Hash $candidate
-    } else {
-        $meterHash = $previous.MeterExeSha256
-    }
+    } else { $meterHash = $currentHash }
     if ($BuildOnly) {
         Write-Output "Prepared $candidate"
         return
@@ -296,21 +334,39 @@ try {
         }
         if ((Hash $priorExecutable) -ne $currentHash) { throw 'The preceding DPS executable backup could not be verified.' }
     }
+    $priorDllBackup = $null
+    if ($priorDllHash) {
+        $priorDllBackup = Join-Path $state "dll.previous.$priorDllHash.dll"
+        if (!(Test-Path -LiteralPath $priorDllBackup)) { Copy-Item -LiteralPath $dllLive -Destination $priorDllBackup }
+        if ((Hash $priorDllBackup) -ne $priorDllHash) { throw 'The previous mod DLL backup does not match.' }
+    }
     $nextManifest = ([ordered]@{
         PackageVersion = $release
         PayloadRevision = $payloadRevision
         MeterExeSha256 = $meterHash
+        LoaderFingerprint = $loaderFingerprint
+        PayloadDllSha256 = $dllHash
         OriginalExeSha256 = $stockHash
         Profiles = $registered
     } | ConvertTo-Json) + "`n"
     try {
-        if ($currentHash -ne $meterHash) {
+        if ($needsLoader -and $previous -and !$previous.LoaderFingerprint) {
+            # Restore only this mod's recorded prior executable, retaining all
+            # profile packages, selections, saves, assets and runtime DLLs.
+            Install-Executable $original
+            Write-AtomicText $marker "$stockMarker`n"
+            if ((Hash $game) -ne $stockHash) { throw 'The old linked mod could not be cleanly restored.' }
+            Write-Output 'Restored the old linked mod to its verified original before applying the DLL loader.'
+        }
+        if ($currentHash -ne $meterHash -or (Hash $game) -ne $meterHash) {
             Install-Executable $candidate
             Write-AtomicText $marker "$siteHash $meterHash`n"
         }
         if ((Hash $game) -ne $meterHash -or (Hash $runtime) -ne $runtimeHash) {
             throw 'The final executable or runtime checksum does not match the installation record.'
         }
+        Install-ModDll $dllCandidate
+        if ((Hash $dllLive) -ne $dllHash) { throw 'The installed mod DLL checksum differs.' }
         Write-AtomicText $manifest $nextManifest
         if ($migrate) {
             [IO.Directory]::Move($legacy, $mod)
@@ -353,7 +409,25 @@ try {
             Invoke-RollbackStep "Profile selection $path" { Write-AtomicText $path $selectionFiles[$path] } $rollbackErrors
         }
         Invoke-RollbackStep 'Executable' {
-            if ($currentHash -ne $meterHash -and (Hash $game) -eq $meterHash) { Install-Executable $priorExecutable }
+            $now = Hash $game
+            if ($now -ne $currentHash) {
+                if ($now -notin @($meterHash, $stockHash)) { throw 'The executable changed externally; rollback will not overwrite it.' }
+                Install-Executable $priorExecutable
+            }
+        } $rollbackErrors
+        Invoke-RollbackStep 'Mod DLL' {
+            if (Test-Path -LiteralPath $dllLive) {
+                $now = Hash $dllLive
+                if ($now -ne $dllHash -and $now -ne $priorDllHash) { throw 'The DLL changed externally; it will not be overwritten.' }
+            }
+            if ($priorDllBackup) {
+                if (!(Test-Path -LiteralPath $dllLive) -or (Hash $dllLive) -ne $priorDllHash) { Install-ModDll $priorDllBackup }
+                if ($priorPinExists) { Write-AtomicText $pinLive ($priorDllHash.ToLowerInvariant() + "`n") }
+                elseif ((Test-Path -LiteralPath $pinLive) -and (Get-Content -LiteralPath $pinLive -Raw).Trim() -ieq $priorDllHash) { Remove-Item -LiteralPath $pinLive }
+            } elseif ((Test-Path -LiteralPath $dllLive) -and (Hash $dllLive) -eq $dllHash) {
+                Remove-Item -LiteralPath $dllLive
+                if ((Test-Path -LiteralPath $pinLive) -and (Get-Content -LiteralPath $pinLive -Raw).Trim() -ieq $dllHash) { Remove-Item -LiteralPath $pinLive }
+            }
         } $rollbackErrors
         Invoke-RollbackStep 'Launcher hook marker' {
             if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne $currentMarker) {
@@ -379,6 +453,7 @@ try {
         Write-AtomicText $liveSettings (Get-Content -LiteralPath $testSettings -Raw)
     }
     Write-Output "Installed in the '$Profile' profile. Use the normal Play button and choose the Xeno Combat Tools options under F1 > Cheats."
+    if (!$needsLoader -and !$Rebuild) { Write-Output 'DLL-only update complete; the game executable is unchanged.' }
     Write-Output "Original executable backup: $original"
 } finally {
     if ($ownsLock) { $lock.ReleaseMutex() }

@@ -28,6 +28,7 @@ include = baseline / "third_party/nxrecomp/recomp/include"
 stub = baseline / "xc2/src/xc2_stub.cpp"
 sys.path.insert(0, str(baseline / "tools/python/Lib/site-packages"))
 sys.path.insert(0, str(root / 'src'))
+from xeno_dll_build import build_dll
 from xeno_dps_signatures import verify_main
 from xeno_hook_build import prepare_sites, bridge_import_library
 
@@ -99,8 +100,8 @@ resources = [resource] if resource.is_file() else []
 
 run(base + [
     '-std=c++20', '-O1', '-fno-exceptions', '-fno-rtti', '-Wl,--strip-debug',
-    '-DXC2_MODULES_7', '-DXENO_DPS_NATIVE_HOOKS', '-I' + str(root / 'src/third_party'), '@' + str(rsp), compiled_stub,
-    root / 'src/xeno_dps.cpp', '-I' + str(include), '-I' + str(stub.parent),
+    '-DXC2_MODULES_7', '@' + str(rsp), compiled_stub,
+    root / 'src/xeno_loader.cpp', '-I' + str(include), '-I' + str(stub.parent),
     bridge_import_library(install / 'xc2_rt.dll', zig, objroot), '-luser32', '-lgdi32', *resources, '-o', output,
 ])
 sys.path.insert(0, str(baseline / 'engine'))

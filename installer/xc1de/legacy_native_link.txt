@@ -1,0 +1,23 @@
+    candidate = install / "build/xeno-dps/xc1de_boot.candidate.exe"
+    if not r.dry:
+        try:
+            r.log("  xeno-dps: checking guest signatures and compiling battle and input hooks")
+            port_rsp, port_stub = xeno_dps_port.prepare(install, zig, compile_flags, inc, stub, rsp, jobs)
+            argv[argv.index(str(rtlib))] = str(xeno_dps_port.runtime_imports(install, zig))
+            argv[argv.index("@" + str(rsp))] = "@" + str(port_rsp)
+            argv[argv.index(str(stub))] = str(port_stub)
+            argv[-1] = str(candidate)
+            argv.extend(["-std=c++20", "-DXENO_DPS_XC1DE", str(xeno_dps_port.SOURCE), "-DXENO_DPS_NATIVE_HOOKS",
+                         "-I" + str(xeno_dps_port.SOURCE.parent / "third_party"), "-luser32", "-lgdi32"])
+            candidate.unlink(missing_ok=True)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            return r.end_step("link", started, False, f"Xeno DPS: {error}")
+    if r.run(argv) != 0:
+        return r.end_step("link", started, False, "the Xeno DPS boot executable did not link")
+    if not r.dry:
+        try:
+            clear_high_entropy_va(candidate)
+            xeno_dps_port.install_boot(candidate, exe)
+            r.log("  xeno-dps: installed the meter in xc1de_boot.exe")
+        except OSError as error:
+            return r.end_step("link", started, False, f"Xeno DPS: {error}")

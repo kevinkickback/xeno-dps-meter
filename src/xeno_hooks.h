@@ -85,6 +85,7 @@ bool Register() {
 }
 } // namespace xeno_hooks
 
+#ifndef XENO_DPS_LOADABLE
 // Define the standard generated-code ABI in the EXE, forwarding to the stock
 // DLL explicitly. Never resolve through the EXE or recurse into these wrappers.
 extern "C" void nx_site_inline(Ctx* c, uint64_t address) {
@@ -108,3 +109,7 @@ bool XenoInstallHooks() {
     xeno_hooks::stockEntry = reinterpret_cast<xeno_hooks::SiteDispatch>(GetProcAddress(runtime, "nx_hook_entry"));
     return xeno_hooks::stockInline && xeno_hooks::stockMid && xeno_hooks::stockEntry && xeno_hooks::Register();
 }
+
+#else
+bool XenoInstallHooks() { return xeno_hooks::Register(); }
+#endif

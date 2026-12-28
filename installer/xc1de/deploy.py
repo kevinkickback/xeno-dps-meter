@@ -5,6 +5,8 @@ import argparse
 import configparser
 import ctypes
 import hashlib
+import json
+from datetime import datetime
 import os
 from pathlib import Path
 import shutil
@@ -19,7 +21,8 @@ PORT_FILES = ("xeno_dps_port.py", "xeno_dps_signatures.py", "xeno_dps_meter.cpp"
               "xeno_dps_prompt_hud.wilay", "xeno_dps_prompt_ps.rgba",
               "xeno_hook_build.py", "xeno_hook_sites.def", "xeno_hook_words.json", "xeno_hooks.h",
               "third_party/nxrt/hooks.h", "third_party/nxrt/hooks.cpp", "third_party/nxrt/abi.h",
-              "third_party/nxrt/log.h", "third_party/nxrt/NOTICE.md")
+              "third_party/nxrt/log.h", "third_party/nxrt/NOTICE.md",
+              "xeno_dll_build.py", "xeno_loader.cpp", "xeno_payload.cpp", "xeno_mod_api.h", "xeno_hook_contract.h")
 BCDEC = Path("third_party/bcdec/bcdec.h")
 PROMPT_RUNTIME_HASH = "0602eff77496d3dff20cc02dcf5063bc096dc109c8f4343744d0e6afabee6164"
 
@@ -101,8 +104,7 @@ PORT_LINK = """    candidate = install / "build/xeno-dps/xc1de_boot.candidate.ex
             argv[argv.index("@" + str(rsp))] = "@" + str(port_rsp)
             argv[argv.index(str(stub))] = str(port_stub)
             argv[-1] = str(candidate)
-            argv.extend(["-std=c++20", "-DXENO_DPS_XC1DE", str(xeno_dps_port.SOURCE), "-DXENO_DPS_NATIVE_HOOKS",
-                         "-I" + str(xeno_dps_port.SOURCE.parent / "third_party"), "-luser32", "-lgdi32"])
+            argv.extend(["-std=c++20", "-DXENO_DPS_XC1DE", str(xeno_dps_port.LOADER), "-luser32", "-lgdi32"])
             candidate.unlink(missing_ok=True)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             return r.end_step("link", started, False, f"Xeno DPS: {error}")
@@ -123,7 +125,7 @@ def replace_once(text, old, new):
     return text.replace(old, new)
 
 
-def integration(stock):
+def integration(stock, port_link=PORT_LINK):
     setup = replace_once(stock, "from pathlib import Path\n", "from pathlib import Path\n\n" + IMPORT)
     needle = '        payload["lift_flags"] = lean_flags\n    return _sha256_bytes'
     setup = replace_once(setup, needle, needle.replace(
@@ -139,7 +141,7 @@ def integration(stock):
     except (OSError, ValueError) as error:
         return r.end_step("link", started, False, f"Xeno DPS: {error}")
     # Keep the exe''')
-    return replace_once(setup, STOCK_LINK, PORT_LINK)
+    return replace_once(setup, STOCK_LINK, port_link)
 
 
 def digest(path):
@@ -191,16 +193,7 @@ def deploy(install):
     compiled = patched_setup(stock)
     compile(compiled, str(setup), "exec")
     if live != stock and live != compiled:
-        previous_argv = 'argv.extend(["-std=c++20", "-DXENO_DPS_XC1DE", str(xeno_dps_port.SOURCE), "-luser32", "-lgdi32"])'
-        upgraded_argv = 'argv.extend(["-std=c++20", "-DXENO_DPS_XC1DE", str(xeno_dps_port.SOURCE), "-DXENO_DPS_NATIVE_HOOKS",\n                         "-I" + str(xeno_dps_port.SOURCE.parent / "third_party"), "-luser32", "-lgdi32"])'
-        dispatch_line = '            argv[argv.index(str(rtlib))] = str(xeno_dps_port.runtime_imports(install, zig))\n'
-        prior_native = compiled.decode('utf-8').replace('\r\n', '\n').replace(dispatch_line, '')
-        prior_direct = prior_native.replace(upgraded_argv, previous_argv)
-        if live.decode('utf-8').replace('\r\n', '\n') not in (prior_native, prior_direct):
-            raise ValueError("The installed XC1DE integration has local changes.")
-        prior_backup = backup / 'xc1de_setup.before-native-hooks.py'
-        if not prior_backup.exists():
-            replace_bytes(prior_backup, live)
+        raise ValueError('Restore the recognized prior integration before deploying the DLL loader.')
     if not original.exists():
         backup.mkdir(parents=True, exist_ok=True)
         for path in (setup, install / "xc1de_boot.exe", install / "build/install-manifest.json"):
@@ -211,7 +204,8 @@ def deploy(install):
         (ROOT / "src/xeno_dps.cpp", "xeno_dps_meter.cpp"),
     ):
         replace_bytes(engine / target, source.read_bytes())
-    for name in ('xeno_hook_build.py', 'xeno_hook_sites.def', 'xeno_hook_words.json', 'xeno_hooks.h'):
+    for name in ('xeno_hook_build.py', 'xeno_hook_sites.def', 'xeno_hook_words.json', 'xeno_hooks.h',
+                 'xeno_dll_build.py', 'xeno_loader.cpp', 'xeno_payload.cpp', 'xeno_mod_api.h', 'xeno_hook_contract.h'):
         replace_bytes(engine / name, (ROOT / 'src' / name).read_bytes())
     for source in (ROOT / 'src/third_party/nxrt').glob('*'):
         dest = engine / 'third_party/nxrt' / source.name
@@ -252,6 +246,15 @@ def uninstall(install):
     if live != patched_setup(stock):
         raise ValueError("The installed XC1DE integration has local changes.")
 
+    payload_record = install / 'build/xeno-dps/payload.json'
+    dll = install / 'xeno-combat-tools.dll'
+    if dll.exists() and (not payload_record.is_file() or digest(dll) != json.loads(payload_record.read_text()).get('sha256')):
+        raise ValueError('The DLL is not recorded as ours; uninstall will not delete it.')
+
+    pin = install / 'xeno-combat-tools.dll.sha256'
+    if pin.exists() and (pin.is_symlink() or not payload_record.is_file() or pin.read_text().strip().lower() != json.loads(payload_record.read_text()).get('sha256', '').lower()):
+        raise ValueError('An unknown checksum file will not be deleted.')
+
     # Relink the current cheat selection using the original setup logic. The
     # temporary copy excludes the DLL copy and installs the new EXE atomically.
     restore = replace_once(stock.decode("utf-8").replace("\r\n", "\n"), COPY_DLL, COPY_DLL.replace(
@@ -277,10 +280,161 @@ def uninstall(install):
             (engine / name).unlink(missing_ok=True)
         (engine / BCDEC).unlink(missing_ok=True)
         marker.unlink(missing_ok=True)
+        dll.unlink(missing_ok=True)
+        pin.unlink(missing_ok=True)
+        payload_record.unlink(missing_ok=True)
+        (install / 'build/xeno-dps/loader.json').unlink(missing_ok=True)
     finally:
         candidate.unlink(missing_ok=True)
         temporary.unlink(missing_ok=True)
     print("Xeno Combat Tools removed and the stock XC1DE executable rebuilt with the current cheat settings.")
+
+
+def legacy_install(install):
+    setup = install / 'app/engine/xc1de_setup.py'
+    live = setup.read_text(encoding='utf-8').replace('\r\n', '\n')
+    if IMPORT not in live:
+        return False
+    stock = (install / 'work/xeno-dps-xc1de-backup/xc1de_setup.py').read_text(encoding='utf-8').replace('\r\n', '\n')
+    if live == integration(stock):
+        return False
+    legacy = Path(__file__).with_name('legacy_native_link.txt').read_text(encoding='utf-8')
+    known = [integration(stock, legacy)]
+    previous_argv = 'argv.extend(["-std=c++20", "-DXENO_DPS_XC1DE", str(xeno_dps_port.SOURCE), "-luser32", "-lgdi32"])'
+    native_argv = 'argv.extend(["-std=c++20", "-DXENO_DPS_XC1DE", str(xeno_dps_port.SOURCE), "-DXENO_DPS_NATIVE_HOOKS",\n                         "-I" + str(xeno_dps_port.SOURCE.parent / "third_party"), "-luser32", "-lgdi32"])'
+    dispatch = '            argv[argv.index(str(rtlib))] = str(xeno_dps_port.runtime_imports(install, zig))\n'
+    known.append(integration(stock, legacy.replace(dispatch, '').replace(native_argv, previous_argv)))
+    if live not in known:
+        raise ValueError('The setup has unrecognized edits. Other integrations will not be overwritten.')
+    marker = install / 'build/xeno-dps/boot.sha256'
+    if not marker.is_file() or marker.read_text().strip() != digest(install / 'xc1de_boot.exe'):
+        raise ValueError('The old executable has unrecognized changes; refusing to restore over other mods.')
+    owned = json.loads(Path(__file__).with_name('legacy_owned.json').read_text())
+    allowed = {Path(name).as_posix() for name in PORT_FILES} | {BCDEC.as_posix()}
+    for name, accepted in owned.items():
+        if name not in allowed:
+            raise ValueError('The legacy ownership manifest contains an unexpected path.')
+        path = install / 'app/engine' / name
+        if path.is_symlink() or not path.resolve().is_relative_to((install / 'app/engine').resolve()):
+            raise ValueError('A legacy mod-owned path is redirected; nothing will be removed.')
+        if path.is_file() and digest(path) not in accepted:
+            raise ValueError(f'An old mod-owned file has unknown edits: {name}. Nothing will be removed.')
+    return True
+
+
+def restore_prior_stock(install):
+    original = install / 'work/xeno-dps-xc1de-backup/xc1de_setup.py'
+    stock = original.read_bytes()
+    script = replace_once(stock.decode('utf-8').replace('\r\n', '\n'), COPY_DLL, COPY_DLL.replace(
+        '    for dll in cur_paths:\n', '    for dll in cur_paths:\n        if dll.name.lower() == "xc1de_rt.dll":\n            continue\n'))
+    script = replace_once(script, STOCK_LINK, '''    candidate = install / "build/xeno-dps-stock.candidate.exe"
+    argv[-1] = str(candidate)
+    if r.run(argv) != 0:
+        return r.end_step("link", started, False, "the stock executable did not link")
+    if not r.dry:
+        clear_high_entropy_va(candidate)
+        os.replace(candidate, exe)''')
+    temporary = install / 'app/engine/xeno_restore_prior.py'
+    try:
+        replace_bytes(temporary, script.encode('utf-8'))
+        rebuild(install, temporary)
+    finally:
+        temporary.unlink(missing_ok=True)
+    replace_bytes(install / 'app/engine/xc1de_setup.py', stock)
+    for name in json.loads(Path(__file__).with_name('legacy_owned.json').read_text()):
+        (install / 'app/engine' / name).unlink(missing_ok=True)
+    (install / 'build/xeno-dps/boot.sha256').unlink(missing_ok=True)
+    print('Restored stock integration with current other-mod/cheat selections; removed only verified old mod sources.')
+
+
+def install_loadable(install, mod_only=False):
+    sys.path.insert(0, str(ROOT / 'src'))
+    from xeno_dll_build import build_dll, install_dll, loader_fingerprint
+    validate_install(install)
+    if subprocess.run(['powershell.exe', '-NoProfile', '-Command',
+        'if (Get-Process xc1de_boot -ErrorAction SilentlyContinue) { exit 1 }']).returncode:
+        raise ValueError('Close the recomp game before updating the mod.')
+    for relative in ('app/engine', 'build/xeno-dps'):
+        path = install / relative
+        if path.exists() and path.resolve() != path.absolute():
+            raise ValueError(f'Redirected integration path is not allowed: {path}')
+    prior_is_legacy = legacy_install(install)
+    work = install / 'build/xeno-dps'
+    work.mkdir(parents=True, exist_ok=True)
+    record_path = work / 'payload.json'
+    previous = json.loads(record_path.read_text()) if record_path.is_file() else {}
+    allowed_support = {'app/engine/' + Path(name).as_posix() for name in PORT_FILES} | {'app/engine/' + BCDEC.as_posix(), 'app/engine/xc1de_setup.py'}
+    for name, expected in previous.get('files', {}).items():
+        if name not in allowed_support:
+            raise ValueError('The ownership record contains an unexpected path.')
+        path = install / name
+        if path.is_symlink() or not path.resolve().is_relative_to(install.resolve()):
+            raise ValueError('A recorded source path is redirected.')
+        if path.is_file() and digest(path) != expected:
+            raise ValueError(f'A recorded mod file has external edits: {name}. It will not be overwritten.')
+    dll = install / 'xeno-combat-tools.dll'
+    pin = install / 'xeno-combat-tools.dll.sha256'
+    if pin.exists() and (pin.is_symlink() or not previous.get('sha256') or pin.read_text().strip().lower() != previous['sha256'].lower()):
+        raise ValueError('An unrecorded checksum occupies our filename; no files were changed.')
+    if dll.exists() and (dll.is_symlink() or digest(dll) != previous.get('sha256')):
+        raise ValueError('An unrecorded DLL already occupies our filename; no files were changed.')
+    include = install / 'app/third_party/nxrecomp/recomp/include'
+    zig = install / 'app/tools/build/zig/zig.exe'
+    candidate = work / 'payload-candidate/xeno-combat-tools.dll'
+    build_dll('Recomp', zig, include, candidate)
+    # Scope snapshots to explicit integration files; never traverse the mods,
+    # saves, runtime DLLs or global settings directories.
+    names = ['app/engine/xc1de_setup.py', 'xc1de_boot.exe', 'build/install-manifest.json', 'build/link-stamp.json',
+        'build/xeno-dps/boot.sha256', 'build/xeno-dps/loader.json', 'build/xeno-dps/payload.json', 'xeno-combat-tools.dll', 'xeno-combat-tools.dll.sha256']
+    names += ['app/engine/' + str(name) for name in PORT_FILES] + ['app/engine/' + str(BCDEC)]
+    snapshot = install / 'work/xeno-dll-transition' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    snapshot.mkdir(parents=True)
+    saved = {}
+    for name in names:
+        path = install / name
+        if path.is_symlink() or not path.resolve().is_relative_to(install.resolve()):
+            raise ValueError(f'Unsafe owned integration path: {name}')
+        saved[name] = digest(path) if path.is_file() else None
+        if saved[name]:
+            dest = snapshot / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, dest)
+    (snapshot / 'manifest.json').write_text(json.dumps(saved, indent=2))
+    before = digest(install / 'xc1de_boot.exe')
+    try:
+        if prior_is_legacy:
+            if mod_only: raise ValueError('This installation needs its one-time loader upgrade first.')
+            restore_prior_stock(install)
+        deploy(install)
+        # Import the installed adapter only after copying all of its support files.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('xeno_current_port', install / 'app/engine/xeno_dps_port.py')
+        port = importlib.util.module_from_spec(spec); spec.loader.exec_module(port)
+        compatible = port.matches(install / 'xc1de_boot.exe')
+        if mod_only and not compatible:
+            raise ValueError('Installed loader/sites differ; a one-time game relink is required.')
+        if not compatible:
+            rebuild(install, install / 'app/engine/xc1de_setup.py')
+        install_dll(candidate, install, previous.get('sha256'))
+        record = {'sha256': digest(dll), 'target': 'Recomp', 'loader': loader_fingerprint('Recomp', include),
+                  'files': {name: digest(install / name) for name in sorted(allowed_support) if (install / name).is_file()}}
+        replace_bytes(record_path, (json.dumps(record, indent=2) + '\n').encode())
+        if compatible and digest(install / 'xc1de_boot.exe') != before:
+            raise ValueError('DLL-only update unexpectedly changed the executable.')
+        print('DLL-only update; game EXE unchanged.' if compatible else 'One-time DLL loader installed; future compatible updates replace only the mod DLL.')
+        print(f'Transition backup: {snapshot}')
+    except BaseException:
+        # Restore only our explicit files. Do not restore or edit other mods/settings.
+        for name, expected in saved.items():
+            path = install / name
+            if expected is not None and path.is_file() and digest(path) == expected:
+                continue
+            if expected is None:
+                path.unlink(missing_ok=True)
+            else:
+                replace_bytes(path, (snapshot / name).read_bytes())
+        print(f'Upgrade failed; prior owned integration restored from {snapshot}', file=sys.stderr)
+        raise
 
 
 if __name__ == "__main__":
@@ -289,6 +443,7 @@ if __name__ == "__main__":
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--uninstall", action="store_true")
     action.add_argument("--deploy-only", action="store_true")
+    action.add_argument("--update-mod-only", action="store_true")
     action.add_argument("--prepare-prompt-art-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
@@ -297,11 +452,15 @@ if __name__ == "__main__":
             validate_install(install)
             prepare_prompt_art(install, install / "app/engine")
         elif args.uninstall:
-            uninstall(install)
+            if legacy_install(install):
+                restore_prior_stock(install)
+            else:
+                uninstall(install)
         else:
-            deploy(install)
-            if not args.deploy_only:
-                rebuild(install, install / "app/engine/xc1de_setup.py")
-                print("Installed Xeno Combat Tools for XC1DE. Use the normal launcher and F8 to show or hide the meter.")
+            if args.deploy_only:
+                deploy(install)
+            else:
+                install_loadable(install, args.update_mod_only)
+                print("Installed loadable Xeno Combat Tools. Use the normal launcher.")
     except (OSError, ValueError, subprocess.CalledProcessError, zlib.error, configparser.Error) as error:
         parser.exit(1, f"{error}\n")

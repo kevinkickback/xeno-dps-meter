@@ -1,22 +1,27 @@
-![Xeno Combat Tools, with the party damage meter and combo Art cooldowns](images/header.png)
+![Xeno Combat Tools: Quick Arts diamond palette, party damage meter and companion Art cooldowns](images/header.png)
 
 ## ✨ Features
 
+- Activate all eight regular Arts directly from the D-pad and face buttons, with a two-diamond palette around the Talent Art.
+- See native controller prompts beside each Art. Hold **LT + RT / ZL + ZR** to use the game's center-action selection for Talent, Monado and other commands.
 - Compare each party member’s DPS, crit rate, biggest hit, and total damage.
 - See when companions have Break, Topple, and Daze Arts ready. The cooldown section also flags Arts that need setup or only have a chance to work.
 - Review your last fight after combat ends. The meter keeps the enemy’s name with the results.
+- Update compatible mod logic through a loadable DLL after the one-time loader installation. The installer preserves settings and other mod selections.
 
 ## 🚀 Getting Started
 
+> Quick Arts and DLL updates are part of the current source build. Use a package built from this revision; the published release may be older.
+
 Supports **Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4** with a completed **Nintendo Switch 2 Edition 2.0.0** setup.
 
-1. Close the game and extract the `Xeno-Combat-Tools-*.zip` from the latest release. [Download](https://github.com/kevinkickback/xeno-dps-meter/releases/latest)
+1. Close the game and extract the matching `Xeno-Combat-Tools-*.zip` source/release package. [Published downloads](https://github.com/kevinkickback/xeno-dps-meter/releases/latest)
 2. Run **Install Xeno Combat Tools.cmd**. Pick your recomp and select the game folder containing `xcde.exe` or `xc1de_boot.exe`.
-3. Start the game with your usual launcher. On Monado Next, choose the profile shown by the installer and enable **Show DPS Meter**, **Show Combo Arts Cooldowns**, or both under **F1 → Cheats → Xeno Combat Tools**. On XC1DE NS2 Recomp, both sections are available after installation.
+3. Start the game with your usual launcher. On Monado Next, choose the profile shown by the installer and enable **Quick Arts**, **Show DPS Meter**, **Show Combo Arts Cooldowns**, or any combination under **F1 → Cheats → Xeno Combat Tools**. On XC1DE NS2 Recomp, Quick Arts and both meter sections are available after installation.
 
 If Monado Next’s launcher is in a separate folder, the installer may also ask for the folder containing `VERSION` and `tools`.
 
-To upgrade, run the new installer with the game closed. For Monado Next, select your existing meter profile in the launcher first so the installer can carry over its saved toggle. Both installers keep the meter’s saved position.
+To upgrade, run the new installer with the game closed. For Monado Next, select your existing meter profile in the launcher first so the installer can carry over its saved toggle. Both installers keep the meter’s saved position. A recognized older linked installation is backed up and restored before the DLL loader is applied. Later compatible updates replace the mod DLL and its checksum without relinking the game; changed hook sites or loader interfaces require another relink. See [DLL updates and migration](dll-mod.md).
 
 ## 🎮 Controls
 
@@ -26,13 +31,13 @@ To upgrade, run the new installer with the game closed. For Monado Next, select 
 | Unlock and move | **F9**, then the arrow keys | Hold **L3 + R3**, then use the **D-pad** |
 | Lock and keep position | **F9** | **B / Cancel** |
 
-### Experimental two-diamond Arts palette
+### Quick Arts: two-diamond palette
 
 On Monado Next, **F1 → Cheats → Xeno Combat Tools → Quick Arts** enables the diamond layout and direct controls together. Turning it off restores the stock row, input and prompts during gameplay. On XC1DE NS2 Recomp, set `DiamondArts=1` under `[Controls]` in `xeno-dps.ini` to enable the layout. The eight regular Arts form two diamonds around the Talent Art, including when the regular palette appears during a Chain Attack. Quick Arts prompts follow the new positions during regular combat. Use the game's standard Art selection controls during Chain Attacks. On recomp, set `DiamondArts=0` and relaunch to return to the horizontal row.
 
-### Experimental direct diamond controls
+### Quick Arts: direct controls
 
-This branch adds immediate shortcuts for all eight regular Arts. On Monado Next, enable **Quick Arts** under **F1 → Cheats → Xeno Combat Tools**. That single toggle controls the diamond layout, mapped prompts and direct input together; no INI control settings are needed.
+Quick Arts provides immediate shortcuts for all eight regular Arts. On Monado Next, enable **Quick Arts** under **F1 → Cheats → Xeno Combat Tools**. That single toggle controls the diamond layout, mapped prompts and direct input together; no INI control settings are needed.
 
 For XC1DE NS2 Recomp, these settings are available in `xeno-dps.ini` with the game closed:
 
@@ -61,7 +66,7 @@ Hold **LT+RT / ZL+ZR** during regular combat to focus the central Talent Art wit
 
 Regular Art shortcuts become available when native Engage sets the player battle-focus flag, including the approach before the first attack and while a secondary center action is selected; native target/range/cooldown validation still decides execution. Quest-result popups automatically release all shortcut buttons and hide the overlay/prompts while opening, visible, or closing, then restore direct controls.
 
-Talent/Monado execution and selection use the native palette through the held chord. Chain Attacks, visions, and Future Connected retain the existing implementation's restrictions. Timing circles, visible ally B prompts, and quest-result popups have the input guards described above. **Runtime validation of contextual prompt priority and all characters is still required.** On Monado Next, turn off **Quick Arts** to restore stock controls and layout together. On recomp, set `DirectArts=0` and relaunch to restore stock input; set `DiamondArts=0` as well to restore the row.
+Talent/Monado execution and selection use the native palette through the held chord. Chain Attacks, visions, and Future Connected retain the existing implementation's restrictions. Timing circles, visible ally B prompts, and quest-result popups have the input guards described above. **Gameplay coverage across all characters and special battle states is still being tested.** On Monado Next, turn off **Quick Arts** to restore stock controls and layout together. On recomp, set `DirectArts=0` and relaunch to restore stock input; set `DiamondArts=0` as well to restore the row.
 
 See [the XC3 comparison and validation notes](direct-arts.md) for the implementation scope and remaining checks.
 
@@ -73,6 +78,8 @@ The meter defaults to the bottom-left corner and remembers where you move it. It
 - If the installer reports missing build files or a mismatched runtime, finish or repair the supported setup using its normal launcher.
 - If the meter is missing, press **F8** during gameplay to clear a temporary hide. On Monado Next, confirm **Xeno Combat Tools** is checked under **Mods & cheats → Installed packages** in the active profile.
 - XC1DE NS2 Recomp keeps the meter linked when its setup rebuilds the game. Reinstall the updated meter if a Monado Next rebuild restores its stock executable. [XC1DE guide](xc1de.md) · [Monado Next guide](monado-next.md)
+- The mod DLL is loaded at game startup. Close the game before updating; live unloading/reloading is not supported. If it cannot pass its checksum/API checks, the loader keeps stock controls and writes `xeno-loader-status.tsv`.
+- These supported packages target **Windows x64**. Native Linux builds are not provided by this project.
 - Each release includes a SHA-256 checksum and GitHub build provenance. To verify the ZIP with GitHub CLI, run `gh attestation verify <downloaded-zip> --repo kevinkickback/xeno-dps-meter`.
 
 Local prompt textures are decoded with [bcdec](https://github.com/iOrange/bcdec) by Sergii Kudlai, available under the MIT license in the bundled header.

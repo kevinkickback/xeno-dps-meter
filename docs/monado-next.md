@@ -2,7 +2,7 @@
 
 ## Normal Monado Next launcher
 
-Run **Install Xeno Combat Tools.cmd** with Monado Next 0.1.7 closed and its Switch 2 Edition 2.0.0 game already built. The installer relinks the executable with the local lifted game objects, verifies the original build, and imports the **Xeno Combat Tools** package into the active custom profile. If the launcher is set to **Vanilla**, the installer creates a **DPS Meter** profile that can be selected in **Mods & cheats**.
+Run **Install Xeno Combat Tools.cmd** with Monado Next 0.1.7 closed and its Switch 2 Edition 2.0.0 game already built. On the first install, the installer verifies the build and relinks a small DLL loader using local game objects. It imports the **Xeno Combat Tools** package into the active custom profile. If the launcher is set to **Vanilla**, the installer creates a **DPS Meter** profile that can be selected in **Mods & cheats**.
 
 1. In Monado Next, select the profile containing **Xeno Combat Tools**. Leave the package checked under **Mods & cheats → Installed packages**, then click **Play game**.
 2. Open **F1 → Cheats → Xeno Combat Tools** and enable **Show DPS Meter**, **Show Combo Arts Cooldowns**, or **Quick Arts** independently. **Quick Arts** bundles the diamond palette, mapped prompts and direct Art controls into one live toggle; turning it off restores the stock layout and controls. No separate Art INI settings are needed on Monado Next. The toggles start off on a fresh install. The **Vanilla** profile leaves tracking off.
@@ -10,7 +10,7 @@ Run **Install Xeno Combat Tools.cmd** with Monado Next 0.1.7 closed and its Swit
 
 In **Installed packages**, the **Xeno Combat Tools** checkbox controls whether the package loads the next time you play. The indented entries show the profile's saved settings. Use F1 to change them.
 
-The installer uses declarative nxrecomp sites and a linked upstream hook registry, forwarding stock handlers first. It includes all support files and generates the compatible import library locally; it does not launch the game or change the runtime DLL. See [native hook integration](native-hooks.md). Monado Next itself normally syncs its bundled DLL at launch if the installed copy differs. Reinstall the meter if a Monado Next rebuild restores the compatible original executable. An updated game or launcher build needs its own compatibility check.
+The loader uses declarative nxrecomp sites and forwards stock handlers before the mod DLL. Compatible updates replace only `xeno-combat-tools.dll` and its checksum. The installer detects supported older linked installs, backs them up and restores their verified original executable before applying the loader; unknown executable/DLL changes stop the upgrade. Other profile packages and selections are retained. It includes all support files and generates the compatible import library locally; it does not launch the game or change the runtime DLL. See [DLL updates and migration](dll-mod.md) and [native hook integration](native-hooks.md). Monado Next itself normally syncs its bundled DLL at launch if the installed copy differs. Reinstall the meter if a Monado Next rebuild restores the compatible original executable. An updated game or launcher build needs its own compatibility check.
 
 If F1 enables the cheat and the meter remains hidden, `Game files/monado-dps-status.tsv` records profile, window, and visibility changes. The regular launcher uses the main `Game files/save` folder.
 
