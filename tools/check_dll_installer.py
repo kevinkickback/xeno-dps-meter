@@ -56,7 +56,9 @@ def main():
             deploy.install_loadable(run)
             backup = run / 'work/xeno-dps-xc1de-backup'
             assert (backup / 'xc1de_setup.py').read_bytes() == stock
-            assert (backup / 'xc1de_boot.exe').read_bytes() == b'fresh stock executable'
+            assert not (backup / 'xc1de_boot.exe').exists()
+            assert not (backup / 'install-manifest.json').exists()
+            assert not (run / 'work/xeno-dll-transition').exists()
             for file in backup.iterdir(): file.unlink()
             backup.rmdir()
             # Detection and recovery must not require a pre-existing backup.
@@ -81,6 +83,7 @@ def main():
             (backup / 'xc1de_setup.py').unlink(); backup.rmdir()
             deploy.install_loadable(run)
             assert (backup / 'xc1de_setup.py').read_bytes() == stock
+            assert not (run / 'work/xeno-dll-transition').exists()
             assert other.read_bytes() == b'keep'
         # All recognized earlier integrations can recover the same exact setup.
         (backup / 'xc1de_setup.py').unlink(); backup.rmdir()
@@ -123,6 +126,8 @@ def main():
             except RuntimeError: pass
             else: raise AssertionError('Forced failure was ignored')
         assert events == ['restore-old', 'new-loader']
+        retained = list((run / 'work/xeno-dll-transition').glob('*/manifest.json'))
+        assert len(retained) == 1  # Failed upgrades retain their recovery snapshot.
         for name, data in originals.items(): assert (run / name).read_bytes() == data, name
         assert not (run / 'xeno-combat-tools.dll').exists()
         assert not (run / 'app/engine/xeno_loader.cpp').exists()

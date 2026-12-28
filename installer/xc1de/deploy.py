@@ -195,12 +195,9 @@ def save_setup_backup(install, stock, live):
         return
     backup.mkdir(parents=True, exist_ok=True)
     replace_bytes(original, stock)
-    # A recovered script does not make the currently modded EXE a stock backup.
-    if live == stock:
-        for path in (install / 'xc1de_boot.exe', install / 'build/install-manifest.json'):
-            if path.is_file():
-                shutil.copy2(path, backup / path.name)
-    else:
+    # Uninstall rebuilds stock from the current selections; it only needs this
+    # script, not another EXE or build-manifest copy.
+    if live != stock:
         print('Recovered the missing setup backup from verified Xeno Combat Tools changes.')
 
 
@@ -475,7 +472,6 @@ def install_loadable(install, mod_only=False):
         if compatible and digest(install / 'xc1de_boot.exe') != before:
             raise ValueError('DLL-only update unexpectedly changed the executable.')
         print('DLL-only update; game EXE unchanged.' if compatible else 'One-time DLL loader installed; future compatible updates replace only the mod DLL.')
-        print(f'Transition backup: {snapshot}')
     except BaseException:
         # Restore only our explicit files. Do not restore or edit other mods/settings.
         for name, expected in saved.items():
@@ -488,6 +484,19 @@ def install_loadable(install, mod_only=False):
                 replace_bytes(path, (snapshot / name).read_bytes())
         print(f'Upgrade failed; prior owned integration restored from {snapshot}', file=sys.stderr)
         raise
+    # This directory was created for this transaction only. Keep it on failure
+    # for recovery, but do not accumulate full EXE/source copies after success.
+    try:
+        parent = (install / 'work/xeno-dll-transition').resolve()
+        if snapshot.is_symlink() or snapshot.resolve().parent != parent:
+            raise ValueError('The temporary rollback directory moved; it was not removed.')
+        shutil.rmtree(snapshot)
+        try:
+            parent.rmdir()  # Leave earlier failed/retained snapshots alone.
+        except OSError:
+            pass
+    except (OSError, ValueError) as error:
+        print(f'Installed successfully; temporary rollback files remain at {snapshot}: {error}')
 
 
 if __name__ == "__main__":
