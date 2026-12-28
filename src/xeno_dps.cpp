@@ -1675,7 +1675,29 @@ uint64_t ArtHintBank(ULONGLONG now) {
     return NativeTimingCircle() || NativeQuestPrompt() ? 0 : bank;
 }
 
-bool PaintArtGlyph(HWND hint, const RECT& position, const ArtGlyph& glyph) {
+uint32_t RenderArtGlyphPixel(const ArtGlyph& glyph, int x, int y, int side, bool backing) {
+    const auto foreground = glyph.pixels[(y * glyph.side / side) * glyph.side + x * glyph.side / side];
+    if (!backing) return foreground;
+    // Match the existing fallback badge's dark disk and muted warm rim. Keep
+    // native glyph pixels on top, with transparent antialiased outer corners.
+    const float dx = x + 0.5f - side * 0.5f, dy = y + 0.5f - side * 0.5f;
+    const float radius = side * 0.48f, distance = std::sqrt(dx * dx + dy * dy);
+    const float coverage = std::clamp(radius + 0.5f - distance, 0.0f, 1.0f);
+    const float rim = std::clamp(distance - radius + (std::max)(1.0f, side * 0.025f), 0.0f, 1.0f);
+    const auto alpha = static_cast<uint32_t>(236 * coverage);
+    const auto channel = [alpha, rim](unsigned body, unsigned edge) {
+        return static_cast<uint32_t>(body + (edge - float(body)) * rim) * alpha / 255;
+    };
+    const uint32_t background = (alpha << 24) | (channel(32, 194) << 16) |
+        (channel(28, 182) << 8) | channel(24, 164);
+    const auto inverse = 255 - (foreground >> 24);
+    uint32_t pixel = 0;
+    for (unsigned shift : {0U, 8U, 16U, 24U})
+        pixel |= (((foreground >> shift) & 255) + ((((background >> shift) & 255) * inverse + 127) / 255)) << shift;
+    return pixel;
+}
+
+bool PaintArtGlyph(HWND hint, const RECT& position, const ArtGlyph& glyph, bool backing) {
     const int side = position.right - position.left;
     const auto dc = CreateCompatibleDC(nullptr);
     if (!dc) return false;
@@ -1694,7 +1716,7 @@ bool PaintArtGlyph(HWND hint, const RECT& position, const ArtGlyph& glyph) {
     auto* pixels = static_cast<uint32_t*>(bits);
     for (int y = 0; y < side; ++y)
         for (int x = 0; x < side; ++x)
-            pixels[y * side + x] = glyph.pixels[(y * glyph.side / side) * glyph.side + x * glyph.side / side];
+            pixels[y * side + x] = RenderArtGlyphPixel(glyph, x, y, side, backing);
     const auto old = SelectObject(dc, dib);
     POINT destination{position.left, position.top};
     SIZE extent{side, side};
@@ -1733,7 +1755,7 @@ void UpdateArtHints(std::array<HWND, 4>& hints, HWND owner, HINSTANCE instance, 
         RECT current{};
         if (IsWindowVisible(hint) && GetWindowRect(hint, &current) && EqualRect(&current, &position)) continue;
         if (glyph.side) {
-            if (PaintArtGlyph(hint, position, glyph)) ShowWindow(hint, SW_SHOWNOACTIVATE);
+            if (PaintArtGlyph(hint, position, glyph, bank == PadLeft)) ShowWindow(hint, SW_SHOWNOACTIVATE);
         } else {
             SetWindowPos(hint, HWND_TOP, position.left, position.top, position.right - position.left,
                 position.bottom - position.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);

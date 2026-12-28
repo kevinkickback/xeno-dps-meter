@@ -18,6 +18,19 @@ int main() {
             std::array<std::wstring,4>{L"X",L"Y",L"A",L"B"};
         ArtHintSettings directions; directions.style = style; directions.labels = {L"←",L"↑",L"↓",L"→"};
         const auto dpad = LoadArtGlyphs(directions, true);
+        for (const auto& glyph : dpad) for (const int side : {22, 44}) {
+            size_t dark = 0;
+            for (int y = 0; y < side; ++y) for (int x = 0; x < side; ++x) {
+                const auto raw = RenderArtGlyphPixel(glyph, x, y, side, false);
+                const auto backed = RenderArtGlyphPixel(glyph, x, y, side, true);
+                if ((raw >> 24) == 255) assert(backed == raw); // Preserve opaque native artwork.
+                const auto alpha = backed >> 24;
+                assert((backed & 255) <= alpha && ((backed >> 8) & 255) <= alpha && ((backed >> 16) & 255) <= alpha);
+                dark += alpha > 200 && (backed & 255) < 90 && ((backed >> 8) & 255) < 90 && ((backed >> 16) & 255) < 90;
+            }
+            assert(dark > size_t(side * side / 4)); // A white Art cannot wash out the transparent glyph interior.
+            assert(RenderArtGlyphPixel(glyph, 0, 0, side, true) == RenderArtGlyphPixel(glyph, 0, 0, side, false));
+        }
         // Identify the largest bright connected dot, independent of shadow padding.
         for (int i = 0; i < 4; ++i) {
             const auto& g = dpad[i];

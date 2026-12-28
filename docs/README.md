@@ -35,6 +35,8 @@ The meter remembers its position, hides in menus and detected cutscenes, and kee
 
 One `[Controls] QuickArts=1` setting in `xeno.ini` controls direct input, native prompts and diamonds together on both targets. **F2** or **hold Select/View/−, then click R3** toggles it live and saves the preference; no restart is needed. Select alone keeps its stock tap action on release. On Monado Next, **F1 → Cheats → Xeno Combat Tools → Quick Arts** remains the master enable, just as the meter switches do; the shortcut pauses/resumes Quick Arts underneath it without changing its checkbox. [Settings and conflict checks](installation.md#target-settings)
 
+Native D-pad glyphs have a dark backing so they remain readable over white Art icons.
+
 | Position | Left diamond | Right diamond (Switch / Xbox) |
 |---|---|---|
 | Left | D-pad Left | Y / X |
