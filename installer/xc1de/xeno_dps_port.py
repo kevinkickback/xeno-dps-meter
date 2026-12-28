@@ -8,13 +8,12 @@ import os
 from pathlib import Path
 import subprocess
 
-from xeno_dps_signatures import ART_LAYOUT_EDITS, ART_PALETTE_EDIT, ART_PALETTE_ENTRY, CONTEXT_INPUT_EDITS, COOLDOWN_UPDATE, ENEMY_NAME_EDITS, GUEST_SIGNATURES, TRIAL_SHOP_EDITS, verify_main
+from xeno_dps_signatures import GUEST_SIGNATURES, verify_main
+from xeno_hook_build import prepare_sites, bridge_import_library
 
 
 SOURCE = Path(__file__).with_name("xeno_dps_meter.cpp")
 SIGNATURES = Path(__file__).with_name("xeno_dps_signatures.py")
-DIRECT = "  c->x[30] = 0x71004fe480ULL; f_71004ff560(c);"
-LINKED = "  c->x[30] = 0x71004fc8c8ULL; f_71004ff560(c);"
 # Morpheus Cheat Manager collection's direct and linked code cave pairs.
 # Check both caves as a pair so an arbitrary rewrite at the original store is rejected.
 DAMAGE_CAVES = (
@@ -27,31 +26,6 @@ DAMAGE_CAVES = (
     ((60, "7c9f0812f291bf9a9aa5d2a42a0289caf6c88ad21f45da26a544f72eb1f2548d"),
      (56, "b21f858b1b892b145f22376fc47b23b35b4c4f4ab9754547a5529263a2f56931")),
 )
-WORLD = """void f_710061c960(Ctx *__restrict c) {
-  c->fn = 0x710061c960ULL;
-  {  uint64_t a = c->x[0] + 0ULL; c->x[8] = (uint64_t)(rd64(a));  }
-  {  uint64_t a = c->x[8] + 0ULL; c->x[8] = (uint64_t)(rd64(a));  }
-  {  uint64_t a = c->x[8] + 1656ULL; c->x[8] = (uint64_t)(rd64(a));  }"""
-DECLARATIONS = """#include <nxrecomp/ctx.h>
-void MonadoDpsDamage(Ctx*, bool);
-void MonadoDpsEncounter(Ctx*, bool);
-void MonadoDpsBattleResult();
-void MonadoDpsObserveWorld(uint64_t);
-void MonadoDpsController(Ctx*);
-void MonadoDpsCompanionCooldowns(Ctx*);
-void MonadoDpsReadingEnemyName(bool);
-void MonadoDpsEnemyName(Ctx*);
-void MonadoDpsTrialShop(bool);
-int MonadoDpsArtShortcut(Ctx*);
-void MonadoDpsArtLayout(Ctx*, uint64_t (&)[9][4], void (*)(Ctx*));
-void MonadoDpsArtRefresh(Ctx*, void (*)(Ctx*));
-void MonadoDpsArtBackdrop(Ctx*);
-void MonadoDpsQte(Ctx*, bool);
-void MonadoDpsQteView(Ctx*);
-void MonadoDpsActionPrompt(Ctx*, bool);
-void MonadoDpsQuestPrompt(Ctx*, bool);
-void MonadoDpsDirectModifier(Ctx*);
-"""
 
 
 def digest(path):
@@ -60,7 +34,10 @@ def digest(path):
 
 
 def fingerprint():
-    return [digest(path) for path in (Path(__file__), SOURCE, SIGNATURES, SOURCE.parent / "third_party/bcdec/bcdec.h")]
+    return [digest(path) for path in (Path(__file__), SOURCE, SIGNATURES,
+        SOURCE.parent / 'xeno_hook_build.py', SOURCE.parent / 'xeno_hook_sites.def', SOURCE.parent / 'xeno_hook_words.json',
+        SOURCE.parent / 'xeno_hooks.h', SOURCE.parent / "third_party/bcdec/bcdec.h",
+        *sorted((SOURCE.parent / 'third_party/nxrt').glob('*')))]
 
 
 def verify_runtime(install, packaged_runtime):
@@ -93,62 +70,17 @@ def check_main(install):
         verify_main(patched / "main", damage_overrides)
 
 
-def edits():
-    result = {
-        **ENEMY_NAME_EDITS,
-        **TRIAL_SHOP_EDITS,
-        **ART_LAYOUT_EDITS,
-        **CONTEXT_INPUT_EDITS,
-        ART_PALETTE_ENTRY: ART_PALETTE_EDIT,
-        COOLDOWN_UPDATE: COOLDOWN_UPDATE + "\n  MonadoDpsCompanionCooldowns(c);",
-        DIRECT: "  MonadoDpsDamage(c, true);\n" + DIRECT,
-        LINKED: "  MonadoDpsDamage(c, false);\n" + LINKED,
-        WORLD: WORLD + "\n  MonadoDpsObserveWorld(c->x[8]);",
-    }
-    for address, call in {
-        0x400350: "MonadoDpsEncounter(c, true);",
-        0x400090: "MonadoDpsEncounter(c, false);",
-        0x0316a0: "MonadoDpsBattleResult();",
-    }.items():
-        entry = f"void f_{0x7100000000 + address:x}(Ctx *__restrict c) {{"
-        result[entry] = entry + "\n  " + call
-    for address, import_address in zip(
-        (0x97aa34, 0x97aaa0, 0x97aacc, 0x97ab08, 0x97ab88),
-        range(0x9d2750, 0x9d27a0, 0x10),
-    ):
-        call = f"c->x[30] = 0x{0x7100000000 + address:x}ULL; f_{0x7100000000 + import_address:x}(c);"
-        result[call] = call + "\n  MonadoDpsController(c);"
-    return result
-
-
-def instrument(lift, work):
-    replacements = edits()
-    counts = dict.fromkeys(replacements, 0)
-    edited = {}
-    for shard in sorted(lift.glob("c_*.cpp")):
-        body = shard.read_text(encoding="utf-8")
-        original = body
-        for needle, replacement in replacements.items():
-            count = original.count(needle)
-            if count:
-                counts[needle] += count
-                body = body.replace(needle, replacement)
-        if body != original:
-            path = work / shard.name
-            path.write_text(DECLARATIONS + body, encoding="utf-8")
-            edited[shard.stem] = path
-    mismatches = [needle.splitlines()[0] for needle, count in counts.items() if count != 1]
-    if mismatches:
-        raise ValueError("XC1DE lifted hook mismatch: " + "; ".join(mismatches))
-    return edited
-
-
 def prepare(install, zig, flags, include, stub, rsp, jobs):
     check_main(install)
     work = install / "build/xeno-dps"
     work.mkdir(exist_ok=True)
     lift = install / "build/lift/main"
-    sources = instrument(lift, work)
+    main = install / 'exefs/main'
+    patched = install / 'build/exefs-patched'
+    if (patched / 'm3_state.json').is_file() and json.loads((patched / 'm3_state.json').read_text()).get('active'):
+        main = patched / 'main'
+    lift, sources = prepare_sites(main, lift, install / 'app/xc1de/sites/sites-main.txt',
+                                 work, 'Recomp', 'xc1dens2')
     base = [str(zig), "c++", *flags, "-I" + str(include), "-I" + str(lift)]
 
     def compile_shard(source):
@@ -156,7 +88,7 @@ def prepare(install, zig, flags, include, stub, rsp, jobs):
         subprocess.run(base + ["-c", str(source), "-o", str(obj)], check=True, cwd=install)
         return obj
 
-    with ThreadPoolExecutor(max_workers=min(jobs or 3, len(sources))) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, min(jobs or 3, len(sources)))) as pool:
         replacements = dict(zip(sources, pool.map(compile_shard, sources.values())))
 
     objects = rsp.parent.resolve()
@@ -203,3 +135,7 @@ def install_boot(candidate, exe):
     pending.write_text(checksum + "\n", encoding="ascii")
     os.replace(candidate, exe)
     os.replace(pending, stamp)
+
+
+def runtime_imports(install, zig):
+    return bridge_import_library(install / "xc1de_rt.dll", zig, install / "build/xeno-dps")

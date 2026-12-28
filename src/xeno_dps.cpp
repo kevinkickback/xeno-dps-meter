@@ -21,6 +21,10 @@
 #define BCDEC_IMPLEMENTATION
 #include "third_party/bcdec/bcdec.h"
 
+#ifdef XENO_DPS_NATIVE_HOOKS
+bool XenoInstallHooks();
+#endif
+
 namespace {
 constexpr unsigned MaxActors = 8;
 constexpr unsigned MaxParticipants = 64;
@@ -2225,6 +2229,14 @@ int MonadoDpsArtShortcut(Ctx* context) {
 }
 
 void MonadoDpsStart() {
+#ifdef XENO_DPS_NATIVE_HOOKS
+    if (!XenoInstallHooks()) {
+        MessageBoxW(nullptr, L"The native hook bridge could not initialize. Reinstall Xeno Combat Tools for this runtime.",
+                    L"Xeno Combat Tools", MB_OK | MB_ICONERROR);
+        ExitProcess(ERROR_BAD_ENVIRONMENT);
+    }
+    Status("hook-system", "native-sites; stock-first");
+#endif
     standalone = Environment(L"MONADO_DPS_STANDALONE") == L"1";
     profileMods = Environment(L"NXRT_FS_MODS");
     if (!standalone && !xc1dePort) {
@@ -2388,3 +2400,7 @@ void MonadoDpsDamage(Ctx* context, bool direct) {
     Trace(direct ? "direct" : "linked", actor, Guest<uint64_t>(target), damage);
     ReleaseSRWLockExclusive(&lock);
 }
+
+#ifdef XENO_DPS_NATIVE_HOOKS
+#include "xeno_hooks.h"
+#endif

@@ -6,67 +6,6 @@ from struct import unpack_from
 from nxrecomp.nso import nso_info
 
 BUILD_ID = "bb7b2f62784f5faa1282aa5f5c61ef168763dcd7000000000000000000000000"
-COOLDOWN_UPDATE = "  c->x[30] = 0x71004d9668ULL; f_71004d9120(c);"
-ENEMY_NAME_EDITS = {}
-for address in (0x2f4860, 0x2f4c70):
-    call = f"  c->x[30] = 0x7100{address:06x}ULL; f_710021e490(c);"
-    ENEMY_NAME_EDITS[call] = (
-        "  MonadoDpsReadingEnemyName(true);\n" + call + "\n  MonadoDpsReadingEnemyName(false);"
-    )
-localized_name = "  c->x[30] = 0x7100607d40ULL; f_710057ec30(c);"
-ENEMY_NAME_EDITS[localized_name] = localized_name + "\n  MonadoDpsEnemyName(c);"
-TRIAL_SHOP_EDITS = {}
-for address, opening in ((0x3d0320, "true"), (0x3d0520, "false")):
-    entry = f"void f_7100{address:06x}(Ctx *__restrict c) {{"
-    TRIAL_SHOP_EDITS[entry] = entry + f"\n  MonadoDpsTrialShop({opening});"
-ART_PALETTE_ENTRY = "void f_71002cf520(Ctx *__restrict c) {"
-ART_PALETTE_EDIT = ART_PALETTE_ENTRY + """
-  MonadoDpsArtRefresh(c, f_710079f600);
-  if (const int slot = MonadoDpsArtShortcut(c); slot >= 0) {
-    const uint64_t palette = c->x[0];
-    const int selected = slot == 9 ? 4 : slot;
-    if (slot == 9) {
-      Ctx bank = *c;
-      bank.x[0] = palette;
-      bank.x[1] = 0;
-      f_71002d19f0(&bank);
-      wr32(palette + 0x1cc, 0);
-    }
-    wr32(palette + 0x1c8, static_cast<uint32_t>(selected));
-    Ctx cursor = *c;
-    cursor.x[0] = rd64(rd64(palette + 0x28) + 8);
-    cursor.x[1] = rd32(0x7100a0b378ULL + selected * 4);
-    f_71002ce920(&cursor);
-    if (slot != 9) wr32(palette + 0x50, 1);
-  }"""
-ART_LAYOUT_ENTRY = "void f_71001fc840(Ctx *__restrict c) {"
-ART_LAYOUT_CALL = "  c->x[30] = 0x71001fcc58ULL; f_71001feae0(c);"
-ART_BACKDROP_COMPOSE = "L_71007a5c78: if (c->x[19] == 0) goto L_71007a5d6c;"
-ART_LAYOUT_EDITS = {
-    ART_LAYOUT_ENTRY: ART_LAYOUT_ENTRY + "\n  uint64_t xenoArtClips[9][4]{};",
-    ART_LAYOUT_CALL: "  MonadoDpsArtLayout(c, xenoArtClips, f_710079f600);\n" + ART_LAYOUT_CALL,
-    ART_BACKDROP_COMPOSE: (
-        "L_71007a5c78: MonadoDpsArtBackdrop(c);\n"
-        "  if (c->x[19] == 0) goto L_71007a5d6c;"
-    ),
-}
-CONTEXT_INPUT_EDITS = {}
-for address, call in (
-    (0x2e8620, 'MonadoDpsQte(c, true);'),
-    (0x2e8820, 'MonadoDpsQte(c, false);'),
-    (0x2e8550, 'MonadoDpsQte(c, false);'),
-    (0x2e8e60, 'MonadoDpsQte(c, false);'),
-    (0x2d19f0, 'MonadoDpsDirectModifier(c);'),
-    (0x2d1a70, 'MonadoDpsDirectModifier(c);'),
-    (0x293950, 'MonadoDpsQuestPrompt(c, true);'),
-    (0x294020, 'MonadoDpsQuestPrompt(c, false);'),
-    (0x2940a0, 'MonadoDpsQuestPrompt(c, false);'),
-    (0x33cf00, 'MonadoDpsActionPrompt(c, true);'),
-    (0x33c7f0, 'MonadoDpsActionPrompt(c, false);'),
-    (0x20f2e0, 'MonadoDpsQteView(c);'),
-):
-    entry = f'void f_{0x7100000000 + address:x}(Ctx *__restrict c) {{'
-    CONTEXT_INPUT_EDITS[entry] = entry + '\n  ' + call
 GUEST_SIGNATURES = {
     # Native world-module resolver and Engage/Disengage focus flag.
     0x61cc30: '080040f9a92d00f0080140f9083d43f929f541f9290180b9089948f9007969f8c0035fd6',

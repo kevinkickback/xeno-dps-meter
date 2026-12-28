@@ -14,6 +14,8 @@ Timing circles and quest-result popups hand off all shortcut buttons and hide pr
 
 ## Native integration
 
+Callbacks use declarative nxrecomp sites and the upstream hook registry through a stock-first linked bridge on both targets. See [native hook integration](native-hooks.md) for installer behavior, compatibility checks and rollback context.
+
 The constructor captures the four clips per Art even while Quick Arts is off. The palette update refreshes their additional translation when the toggle changes, after checking that the live view still owns the captured Command_mc object. Native `0x79F600` sets this translation, so disabling writes zero rather than subtracting previous offsets. Backdrop animation composition uses the same feature gate. Repeated frames do not accumulate offsets or repeat the transition. The profile selection is polled every 250 ms.
 
 Direct input selects a visual slot, refreshes the cursor and submits one native confirm. The game retains cooldown, range, target, queue, damage and animation validation. Held buttons do not repeat. Ambiguous shortcut chords, palette changes, stale requests and focus transitions cancel requests. Ordinary requests expire after 120 ms; the navigation-only center request allows 750 ms to survive camera-lock release.

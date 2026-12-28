@@ -10,7 +10,7 @@ Run **Install Xeno Combat Tools.cmd** with Monado Next 0.1.7 closed and its Swit
 
 In **Installed packages**, the **Xeno Combat Tools** checkbox controls whether the package loads the next time you play. The indented entries show the profile's saved settings. Use F1 to change them.
 
-The installer does not launch the game or change the runtime DLL. Monado Next itself normally syncs its bundled DLL at launch if the installed copy differs. Reinstall the meter if a Monado Next rebuild restores the compatible original executable. An updated game or launcher build needs its own compatibility check.
+The installer uses declarative nxrecomp sites and a linked upstream hook registry, forwarding stock handlers first. It includes all support files and generates the compatible import library locally; it does not launch the game or change the runtime DLL. See [native hook integration](native-hooks.md). Monado Next itself normally syncs its bundled DLL at launch if the installed copy differs. Reinstall the meter if a Monado Next rebuild restores the compatible original executable. An updated game or launcher build needs its own compatibility check.
 
 If F1 enables the cheat and the meter remains hidden, `Game files/monado-dps-status.tsv` records profile, window, and visibility changes. The regular launcher uses the main `Game files/save` folder.
 

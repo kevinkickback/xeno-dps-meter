@@ -16,7 +16,10 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 PORT_FILES = ("xeno_dps_port.py", "xeno_dps_signatures.py", "xeno_dps_meter.cpp",
-              "xeno_dps_prompt_hud.wilay", "xeno_dps_prompt_ps.rgba")
+              "xeno_dps_prompt_hud.wilay", "xeno_dps_prompt_ps.rgba",
+              "xeno_hook_build.py", "xeno_hook_sites.def", "xeno_hook_words.json", "xeno_hooks.h",
+              "third_party/nxrt/hooks.h", "third_party/nxrt/hooks.cpp", "third_party/nxrt/abi.h",
+              "third_party/nxrt/log.h", "third_party/nxrt/NOTICE.md")
 BCDEC = Path("third_party/bcdec/bcdec.h")
 PROMPT_RUNTIME_HASH = "0602eff77496d3dff20cc02dcf5063bc096dc109c8f4343744d0e6afabee6164"
 
@@ -94,10 +97,12 @@ PORT_LINK = """    candidate = install / "build/xeno-dps/xc1de_boot.candidate.ex
         try:
             r.log("  xeno-dps: checking guest signatures and compiling battle and input hooks")
             port_rsp, port_stub = xeno_dps_port.prepare(install, zig, compile_flags, inc, stub, rsp, jobs)
+            argv[argv.index(str(rtlib))] = str(xeno_dps_port.runtime_imports(install, zig))
             argv[argv.index("@" + str(rsp))] = "@" + str(port_rsp)
             argv[argv.index(str(stub))] = str(port_stub)
             argv[-1] = str(candidate)
-            argv.extend(["-std=c++20", "-DXENO_DPS_XC1DE", str(xeno_dps_port.SOURCE), "-luser32", "-lgdi32"])
+            argv.extend(["-std=c++20", "-DXENO_DPS_XC1DE", str(xeno_dps_port.SOURCE), "-DXENO_DPS_NATIVE_HOOKS",
+                         "-I" + str(xeno_dps_port.SOURCE.parent / "third_party"), "-luser32", "-lgdi32"])
             candidate.unlink(missing_ok=True)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             return r.end_step("link", started, False, f"Xeno DPS: {error}")
@@ -186,7 +191,16 @@ def deploy(install):
     compiled = patched_setup(stock)
     compile(compiled, str(setup), "exec")
     if live != stock and live != compiled:
-        raise ValueError("The installed XC1DE integration has local changes.")
+        previous_argv = 'argv.extend(["-std=c++20", "-DXENO_DPS_XC1DE", str(xeno_dps_port.SOURCE), "-luser32", "-lgdi32"])'
+        upgraded_argv = 'argv.extend(["-std=c++20", "-DXENO_DPS_XC1DE", str(xeno_dps_port.SOURCE), "-DXENO_DPS_NATIVE_HOOKS",\n                         "-I" + str(xeno_dps_port.SOURCE.parent / "third_party"), "-luser32", "-lgdi32"])'
+        dispatch_line = '            argv[argv.index(str(rtlib))] = str(xeno_dps_port.runtime_imports(install, zig))\n'
+        prior_native = compiled.decode('utf-8').replace('\r\n', '\n').replace(dispatch_line, '')
+        prior_direct = prior_native.replace(upgraded_argv, previous_argv)
+        if live.decode('utf-8').replace('\r\n', '\n') not in (prior_native, prior_direct):
+            raise ValueError("The installed XC1DE integration has local changes.")
+        prior_backup = backup / 'xc1de_setup.before-native-hooks.py'
+        if not prior_backup.exists():
+            replace_bytes(prior_backup, live)
     if not original.exists():
         backup.mkdir(parents=True, exist_ok=True)
         for path in (setup, install / "xc1de_boot.exe", install / "build/install-manifest.json"):
@@ -197,6 +211,12 @@ def deploy(install):
         (ROOT / "src/xeno_dps.cpp", "xeno_dps_meter.cpp"),
     ):
         replace_bytes(engine / target, source.read_bytes())
+    for name in ('xeno_hook_build.py', 'xeno_hook_sites.def', 'xeno_hook_words.json', 'xeno_hooks.h'):
+        replace_bytes(engine / name, (ROOT / 'src' / name).read_bytes())
+    for source in (ROOT / 'src/third_party/nxrt').glob('*'):
+        dest = engine / 'third_party/nxrt' / source.name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        replace_bytes(dest, source.read_bytes())
     (engine / BCDEC).parent.mkdir(parents=True, exist_ok=True)
     replace_bytes(engine / BCDEC, (ROOT / "src" / BCDEC).read_bytes())
     try:
