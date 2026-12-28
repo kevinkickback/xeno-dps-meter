@@ -47,9 +47,22 @@ jobs:
             --title "Xeno Combat Tools $GITHUB_REF_NAME" --notes-file - <<'EOF'
           Supports Monado Next 0.1.7 and XC1DE NS2 Recomp 0.0.4.
 
-          - **Quick Arts:** Direct Art access with a diamond palette and controller, keyboard and mouse glyphs. Hold **LT + RT / ZL + ZR / L2 + R2** for Talent and Monado Art selection.
-          - **Shortcuts:** **F2**, or hold **Select / View / −** then click **R3**, toggles Quick Arts. **Shift + F2** shows/hides the meter; **Ctrl + F2** unlocks/locks movement, replacing F8/F9.
-          - **DLL updates:** Compatible updates replace only the mod DLL. Improved installer/uninstaller prompts, progress, cleanup and cached reinstalls.
+          ## ✨ Quick Arts
+
+          Execute Arts directly instead of scrolling through the hotbar/palette. Includes controller, keyboard and mouse glyphs. Hold **LT + RT / ZL + ZR / L2 + R2** for Talent and Monado Art selection.
+
+          ## 🎮 Shortcut changes
+
+          | Shortcut | Before | v0.4.0 |
+          |---|---|---|
+          | Quick Arts (keyboard) | New | **F2** |
+          | Quick Arts (controller) | New | Hold **Select / View / −**, then click **R3** |
+          | Show/hide meter | F8 | **Shift + F2** |
+          | Unlock/lock meter movement | F9 | **Ctrl + F2** |
+
+          ## 🛠️ DLL updates and installation
+
+          Compatible updates replace only the mod DLL. Improved installer/uninstaller prompts, progress, cleanup and cached reinstalls.
 
           Close the game and run **Install Xeno Combat Tools.cmd** to install or update.
           EOF
