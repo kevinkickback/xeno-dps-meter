@@ -2,19 +2,17 @@
 
 ## ✨ Features
 
-- **DPS Meter:** Compare party DPS, critical-hit rate, biggest hits and total damage, with results kept after combat.
+- **DPS Meter:** Compare party DPS, critical-hit rate, biggest hits and total damage.
+- **Quick Arts:** Execute Arts directly instead of scrolling through the hotbar/palette.
 - **Combo Arts Cooldowns:** See when companions have Break, Topple and Daze Arts ready.
-- **Quick Arts:** Access equipped Arts directly through a diamond palette with controller and keyboard/mouse prompts.
 
 ## 🚀 Getting Started
 
 Supports **Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4** on Windows x64, with a completed **Nintendo Switch 2 Edition 2.0.0** setup.
 
 1. Close the game and extract `Xeno-Combat-Tools-*.zip`. [Published downloads](https://github.com/kevinkickback/xeno-dps-meter/releases/latest)
-2. Run **Install Xeno Combat Tools.cmd**, choose the target, and select **`xcde.exe`** or **`xc1de_boot.exe`** itself. Monado Next usually keeps its game EXE inside **Game files**.
-3. Start through your usual launcher. Fresh installs enable all three features; updates preserve your choices. On Monado Next, use the installed profile.
-
-Rerun the installer with the game closed to update, or run **Uninstall Xeno Combat Tools.cmd** to remove it. See [installation and settings](installation.md) for more details.
+2. Run **Install Xeno Combat Tools.cmd**, choose the target recomp, and select the game binary (**`xcde.exe`** or **`xc1de_boot.exe`**).
+3. Start through your usual launcher.
 
 ## 🎮 Controls
 
@@ -22,7 +20,7 @@ Rerun the installer with the game closed to update, or run **Uninstall Xeno Comb
 |---|---|---|
 | Toggle Quick Arts | **F2** | Hold **Select / View / −**, then click **R3** |
 | Show or hide meter | **Shift + F2** | Tap **L3 + R3** while locked |
-| Unlock and move | **Ctrl + F2**, then arrow keys | Hold **L3 + R3**, then D-pad |
+| Unlock and move meter | **Ctrl + F2**, then arrow keys | Hold **L3 + R3**, then D-pad |
 | Lock and keep position | **Ctrl + F2** | **B / Cancel** |
 
 The meter remembers its position, hides in menus and detected cutscenes, and keeps tracking when temporarily hidden.
@@ -45,8 +43,6 @@ ComboArtsCooldowns=1
 [Controls]
 QuickArts=1
 ```
-
-Add these keys to the matching sections and keep your other settings. Changes take effect during play; no restart is needed.
 
 ## 🛠️ Help and development
 
