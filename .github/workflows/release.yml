@@ -45,33 +45,11 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "Xeno Combat Tools $GITHUB_REF_NAME" --notes-file - <<'EOF'
-          Xeno Combat Tools supports Monado Next 0.1.7 and XC1DE NS2 Recomp 0.0.4 on Windows with Xenoblade Chronicles: Definitive Edition – Nintendo Switch 2 Edition 2.0.0.
+          Supports Monado Next 0.1.7 and XC1DE NS2 Recomp 0.0.4.
 
-          **New Quick Arts**
+          - **Quick Arts:** Direct Art access with a diamond palette and controller, keyboard and mouse glyphs. Hold **LT + RT / ZL + ZR / L2 + R2** for Talent and Monado Art selection.
+          - **Shortcuts:** **F2**, or hold **Select / View / −** then click **R3**, toggles Quick Arts. **Shift + F2** shows/hides the meter; **Ctrl + F2** unlocks/locks movement, replacing F8/F9.
+          - **DLL updates:** Compatible updates replace only the mod DLL. Improved installer/uninstaller prompts, progress, cleanup and cached reinstalls.
 
-          Activate all eight equipped Arts directly through a diamond palette. Hold **LT + RT** (Xbox), **ZL + ZR** (Switch), or **L2 + R2** (PlayStation) for Talent Arts, Monado Arts and other center actions; use **Up/Down** to select and **Confirm** to activate.
-
-          Prompts support Switch, Xbox, PlayStation, keyboard and mouse glyphs, with live controller-style and binding changes.
-
-          **New and changed shortcuts**
-
-          | Action | Keyboard | Controller |
-          |---|---|---|
-          | Toggle Quick Arts | **F2** | Hold **Select / View / −**, then click **R3** |
-          | Show or hide meter | **Shift + F2** (previously F8) | Tap **L3 + R3** while locked |
-          | Unlock and move meter | **Ctrl + F2** (previously F9), then arrow keys | Hold **L3 + R3**, then D-pad |
-          | Lock meter position | **Ctrl + F2** | **B / Cancel** |
-
-          **DLL-based installation and updates**
-
-          After a one-time loader setup, compatible updates replace the mod DLL without relinking the game. Close the game before installing or updating, then start through your usual launcher.
-
-          The installer/uninstaller now selects the actual game executable, displays stage progress and elapsed time, and handles recognized older installs. Updates preserve settings; removal cleans owned mod files and backups while preserving other mods and saves. Verified local build-cache reuse makes subsequent recomp reinstalls faster.
-
-          Recomp also supports independent DPS Meter, Combo Arts Cooldowns and Quick Arts switches in **xeno.ini**.
-
-          Download the Xeno Combat Tools ZIP below, extract it, and run **Install Xeno Combat Tools.cmd**.
-          Select your recomp and the game executable, then use your usual launcher. On Monado Next, change features under **F1 → Cheats → Xeno Combat Tools**. Recomp uses **xeno.ini** beside its executable.
-
-          The ZIP comes with a SHA-256 checksum and GitHub build provenance.
+          Close the game and run **Install Xeno Combat Tools.cmd** to install or update.
           EOF
