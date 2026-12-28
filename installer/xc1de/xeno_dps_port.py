@@ -10,10 +10,10 @@ import subprocess
 
 from xeno_dps_signatures import GUEST_SIGNATURES, verify_main
 from xeno_hook_build import prepare_sites, bridge_import_library
-from xeno_dll_build import loader_fingerprint
+from xeno_dll import loader_fingerprint
 
 
-SOURCE = Path(__file__).with_name("xeno_dps_meter.cpp")
+SOURCE = Path(__file__).with_name("xeno_loader.cpp")
 LOADER = SOURCE.with_name("xeno_loader.cpp")
 SIGNATURES = Path(__file__).with_name("xeno_dps_signatures.py")
 # Morpheus Cheat Manager collection's direct and linked code cave pairs.

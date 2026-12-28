@@ -14,6 +14,8 @@ Supports **Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4** on Windows x64, wi
 2. Run **Install Xeno Combat Tools.cmd**, choose the target recomp, and select the game binary (**`xcde.exe`** or **`xc1de_boot.exe`**).
 3. Start through your usual launcher.
 
+The ZIP contains prebuilt DLLs for both targets. Keep `installer/` with the CMD files. First installation still builds the game-side loader; compatible updates replace only the DLL.
+
 ## 🎮 Controls
 
 | Action | Keyboard | Controller |
@@ -50,8 +52,10 @@ QuickArts=1
 - [DLL development](dll-mod.md): current architecture, compatibility checks, build/update commands and validation.
 - Each published release includes a SHA-256 checksum and GitHub build provenance. Verify with `gh attestation verify <downloaded-zip> --repo kevinkickback/xeno-dps-meter`.
 
-Local prompt textures are decoded with [bcdec](https://github.com/iOrange/bcdec) by Sergii Kudlai, under the MIT license in the bundled header.
+Local prompt textures are decoded with [bcdec](https://github.com/iOrange/bcdec) by Sergii Kudlai, under the MIT license included with the source and release notices.
 
 ## 📄 License
 
 Xeno Combat Tools is an independent add-on. [GPL-3.0-or-later](../LICENSE) · [Monado Next](https://github.com/danekon1/monado-next) · [XC1DE NS2 Recomp](https://github.com/MorpheusCode117/xc1de-ns2-recomp)
+
+The release ZIP contains compiled mod DLLs and minimal installer support. The matching **Source code** download on each GitHub release provides the corresponding source.

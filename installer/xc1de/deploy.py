@@ -17,6 +17,7 @@ import zlib
 
 
 ROOT = Path(__file__).resolve().parents[2]
+SUPPORT = ROOT / ("src" if (ROOT / "src/xeno_dll.py").is_file() else "installer/runtime")
 sys.path.insert(0, str(ROOT / "installer"))
 import xeno_files
 PORT_FILES = ("xeno_dps_port.py", "xeno_dps_signatures.py", "xeno_dps_meter.cpp",
@@ -24,7 +25,10 @@ PORT_FILES = ("xeno_dps_port.py", "xeno_dps_signatures.py", "xeno_dps_meter.cpp"
               "xeno_hook_build.py", "xeno_hook_sites.def", "xeno_hook_words.json", "xeno_hooks.h",
               "third_party/nxrt/hooks.h", "third_party/nxrt/hooks.cpp", "third_party/nxrt/abi.h",
               "third_party/nxrt/log.h", "third_party/nxrt/NOTICE.md", "third_party/monado/key_prompts.h",
-              "xeno_dll_build.py", "xeno_loader.cpp", "xeno_payload.cpp", "xeno_mod_api.h", "xeno_hook_contract.h")
+              "xeno_dll_build.py", "xeno_dll.py", "xeno_loader.cpp", "xeno_payload.cpp", "xeno_mod_api.h", "xeno_hook_contract.h")
+LOADER_FILES = ("xeno_dps_signatures.py", "xeno_hook_build.py", "xeno_hook_sites.def", "xeno_hook_words.json",
+                "xeno_dll.py", "xeno_loader.cpp", "xeno_mod_api.h", "xeno_hook_contract.h")
+DEPLOY_FILES = ("xeno_dps_port.py", "xeno_dps_prompt_hud.wilay", "xeno_dps_prompt_ps.rgba", *LOADER_FILES)
 BCDEC = Path("third_party/bcdec/bcdec.h")
 PROMPT_RUNTIME_HASH = "0602eff77496d3dff20cc02dcf5063bc096dc109c8f4343744d0e6afabee6164"
 STOCK_SETUP_SHA256 = "b89c21f6236a9266a41d02de0df680e912034cd7263f5b2fa0b5be8aaf58825c"
@@ -258,21 +262,9 @@ def deploy(install):
     if live != stock and live != compiled:
         raise ValueError('Restore the recognized prior integration before deploying the DLL loader.')
     save_setup_backup(install, stock, live)
-    for source, target in (
-        (ROOT / "installer/xc1de/xeno_dps_port.py", "xeno_dps_port.py"),
-        (ROOT / "src/xeno_dps_signatures.py", "xeno_dps_signatures.py"),
-        (ROOT / "src/xeno_dps.cpp", "xeno_dps_meter.cpp"),
-    ):
-        replace_bytes(engine / target, source.read_bytes())
-    for name in ('xeno_hook_build.py', 'xeno_hook_sites.def', 'xeno_hook_words.json', 'xeno_hooks.h',
-                 'xeno_dll_build.py', 'xeno_loader.cpp', 'xeno_payload.cpp', 'xeno_mod_api.h', 'xeno_hook_contract.h'):
-        replace_bytes(engine / name, (ROOT / 'src' / name).read_bytes())
-    for source in (ROOT / 'src/third_party/nxrt').glob('*'):
-        dest = engine / 'third_party/nxrt' / source.name
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        replace_bytes(dest, source.read_bytes())
-    (engine / BCDEC).parent.mkdir(parents=True, exist_ok=True)
-    replace_bytes(engine / BCDEC, (ROOT / "src" / BCDEC).read_bytes())
+    replace_bytes(engine / 'xeno_dps_port.py', (ROOT / 'installer/xc1de/xeno_dps_port.py').read_bytes())
+    for name in LOADER_FILES:
+        replace_bytes(engine / name, (SUPPORT / name).read_bytes())
     try:
         # The glyph renderer's DLL dependencies must be unloaded before setup
         # refreshes the media DLLs alongside the rebuilt executable.
@@ -437,8 +429,8 @@ def restore_prior_stock(install):
 
 def install_loadable(install, mod_only=False):
     xeno_files.progress(10, 'Checking the game and existing installation')
-    sys.path.insert(0, str(ROOT / 'src'))
-    from xeno_dll_build import build_dll, install_dll, loader_fingerprint
+    sys.path.insert(0, str(SUPPORT))
+    from xeno_dll import prepare_dll, install_dll, loader_fingerprint
     validate_install(install)
     if subprocess.run(['powershell.exe', '-NoProfile', '-Command',
         'if (Get-Process xc1de_boot -ErrorAction SilentlyContinue) { exit 1 }']).returncode:
@@ -461,6 +453,9 @@ def install_loadable(install, mod_only=False):
             raise ValueError('A recorded source path is redirected.')
         if path.is_file() and digest(path) != expected:
             raise ValueError(f'A recorded mod file has external edits: {name}. It will not be overwritten.')
+    new_helper = install / 'app/engine/xeno_dll.py'
+    if new_helper.exists() and 'app/engine/xeno_dll.py' not in previous.get('files', {}):
+        raise ValueError('An unrecorded file occupies xeno_dll.py; it will not be overwritten.')
     dll = install / 'xeno-combat-tools.dll'
     pin = install / 'xeno-combat-tools.dll.sha256'
     if pin.exists() and (pin.is_symlink() or not previous.get('sha256') or pin.read_text().strip().lower() != previous['sha256'].lower()):
@@ -478,8 +473,8 @@ def install_loadable(install, mod_only=False):
         contract[0] == loader_fingerprint('Recomp', include) and saved_loader.get('exe') == before and \
         boot_record.is_file() and boot_record.read_text().strip() == before
     candidate = work / 'payload-candidate/xeno-combat-tools.dll'
-    xeno_files.progress(25, 'Building the mod DLL')
-    build_dll('Recomp', zig, include, candidate, build_directory=ROOT / 'obj/recomp/payload')
+    xeno_files.progress(25, 'Checking the prebuilt mod DLL' if (ROOT / 'installer/payloads').exists() else 'Building the development mod DLL')
+    prepare_dll('Recomp', zig, include, candidate, build_directory=ROOT / 'obj/recomp/payload')
     xeno_files.progress(35, 'Preparing a temporary rollback copy')
     # Scope snapshots to explicit integration files; never traverse the mods,
     # saves, runtime DLLs or global settings directories.
@@ -506,6 +501,10 @@ def install_loadable(install, mod_only=False):
             if mod_only: raise ValueError('This installation needs its one-time loader upgrade first.')
             restore_prior_stock(install)
         deploy(install)
+        current = {'app/engine/' + name for name in DEPLOY_FILES} | {'app/engine/xc1de_setup.py'}
+        for name in previous.get('files', {}):
+            if name not in current:
+                (install / name).unlink(missing_ok=True)
         # Import the installed adapter only after copying all of its support files.
         import importlib.util
         spec = importlib.util.spec_from_file_location('xeno_current_port', install / 'app/engine/xeno_dps_port.py')
@@ -523,7 +522,7 @@ def install_loadable(install, mod_only=False):
         xeno_files.progress(85, 'Installing the mod DLL')
         install_dll(candidate, install, previous.get('sha256'))
         record = {'sha256': digest(dll), 'target': 'Recomp', 'loader': loader_fingerprint('Recomp', include),
-                  'files': {name: digest(install / name) for name in sorted(allowed_support) if (install / name).is_file()}}
+                  'files': {name: digest(install / name) for name in sorted(current) if (install / name).is_file()}}
         replace_bytes(record_path, (json.dumps(record, indent=2) + '\n').encode())
         if compatible and digest(install / 'xc1de_boot.exe') != before:
             raise ValueError('DLL-only update unexpectedly changed the executable.')
@@ -542,6 +541,8 @@ def install_loadable(install, mod_only=False):
         raise
     xeno_files.progress(95, 'Saving preferences and cleaning temporary files')
     xeno_files.settings(install, 'recomp')
+    for relative in ('third_party/nxrt', 'third_party/bcdec', 'third_party/monado'):
+        xeno_files.empty_dirs(install, install / 'app/engine' / relative)
     old_backup = install / 'work/xeno-dps-xc1de-backup'
     old_script = xeno_files.safe(install, old_backup / 'xc1de_setup.py')
     new_script = install / 'xeno/backup/xc1de_setup.py'

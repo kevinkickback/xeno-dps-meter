@@ -310,12 +310,13 @@ try {
     $dllCandidate = Join-Path $projectRoot 'stage/monado/xeno-combat-tools.dll'
     $zig = Join-Path $baseline 'tools/build/zig/zig.exe'
     $include = Join-Path $baseline 'third_party/nxrecomp/recomp/include'
-    $dllBuilder = Join-Path $projectRoot 'src/xeno_dll_build.py'
+    $supportRoot = if (Test-Path -LiteralPath (Join-Path $projectRoot 'src/xeno_dll.py')) { Join-Path $projectRoot 'src' } else { Join-Path $projectRoot 'installer/runtime' }
+    $dllBuilder = Join-Path $supportRoot 'xeno_dll.py'
     $loaderFingerprint = & $python -B $dllBuilder --target Monado --zig $zig --include $include --fingerprint-only
     if ($LASTEXITCODE) { throw 'Could not validate the DLL loader contract.' }
     $needsLoader = !$previous -or $currentHash -eq $stockHash -or $previous.LoaderFingerprint -ne $loaderFingerprint
     if ($UpdateModOnly -and $needsLoader) { throw 'This installation needs its one-time loader upgrade before DLL-only updates.' }
-    Write-XenoStage 30 'Building the mod DLL'
+    Write-XenoStage 30 $(if (Test-Path -LiteralPath (Join-Path $projectRoot 'installer/payloads')) { 'Checking the prebuilt mod DLL' } else { 'Building the development mod DLL' })
     & $python -B $dllBuilder --target Monado --zig $zig --include $include --output $dllCandidate
     if ($LASTEXITCODE) { throw 'The mod DLL build failed; the installed game is unchanged.' }
     $dllHash = Hash $dllCandidate

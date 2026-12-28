@@ -153,6 +153,14 @@ def main():
             assert (run / 'xeno.ini').read_text().startswith('[Overlay]\nX=42\n')
             assert 'QuickArts=1' in (run / 'xeno.ini').read_text()
             assert not (run / 'xeno-dps.ini').exists()
+            obsolete = run / 'app/engine/xeno_payload.cpp'
+            obsolete.write_bytes(b'previous source-built payload')
+            record_path = run / 'build/xeno-dps/payload.json'
+            previous = json.loads(record_path.read_text())
+            previous['files']['app/engine/xeno_payload.cpp'] = hashlib.sha256(obsolete.read_bytes()).hexdigest()
+            record_path.write_text(json.dumps(previous))
+            unknown = run / 'app/engine/third_party/other-mod/keep.txt'
+            unknown.parent.mkdir(parents=True); unknown.write_text('keep other mod')
             exe_before = exe.read_bytes()
             backup_before = (backup / 'xc1de_setup.py').read_bytes()
             payload[0] = b'updated DLL'
@@ -170,6 +178,8 @@ def main():
             assert exe.read_bytes() == exe_before
             assert (backup / 'xc1de_setup.py').read_bytes() == backup_before
             assert (run / 'xeno-combat-tools.dll').read_bytes() == b'updated DLL'
+            assert not obsolete.exists()
+            assert unknown.read_text() == 'keep other mod'
             for file in backup.iterdir(): file.unlink()
             backup.rmdir()
             # Detection and recovery must not require a pre-existing backup.
@@ -257,6 +267,15 @@ def main():
         except ValueError: pass
         else: raise AssertionError('Unknown source changes were removed')
         (run / 'app/engine/xeno_hook_words.json').write_bytes(originals['app/engine/xeno_hook_words.json'])
+        occupied = run / 'app/engine/xeno_dll.py'
+        occupied.write_bytes(b'unrecorded user file')
+        with patch.object(deploy, 'validate_install', return_value=('runtime', 0)), \
+             patch.object(deploy.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)):
+            try: deploy.install_loadable(run)
+            except ValueError: pass
+            else: raise AssertionError('An unrecorded new helper was replaced')
+        assert occupied.read_bytes() == b'unrecorded user file'
+        occupied.unlink()
         put('xeno-combat-tools.dll', b'unrecognized DLL belonging to someone else')
         with patch.object(deploy, 'validate_install', return_value=('runtime', 0)), \
              patch.object(deploy.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)):

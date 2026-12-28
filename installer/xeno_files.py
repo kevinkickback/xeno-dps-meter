@@ -193,7 +193,7 @@ def cleanup(root, target):
             pass
         bytecode = engine / '__pycache__'
         for path in list(files(root, bytecode)):
-            if re.fullmatch(r'xeno_(?:dps_port|dps_signatures|dll_build|hook_build)\.cpython-[0-9]+(?:\.opt-[0-9])?\.pyc', path.name):
+            if re.fullmatch(r'xeno_(?:dps_port|dps_signatures|dll|dll_build|hook_build)\.cpython-[0-9]+(?:\.opt-[0-9])?\.pyc', path.name):
                 path.unlink()
         empty_dirs(root, bytecode)
         cache = root / 'build/xeno-dps'

@@ -9,8 +9,8 @@ permissions: {}
 
 jobs:
   release:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: windows-latest
+    timeout-minutes: 20
     permissions:
       contents: write
       id-token: write
@@ -20,15 +20,37 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install pinned Zig compiler
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'zig.zip'
+          Invoke-WebRequest 'https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e') { throw 'Zig checksum mismatch' }
+          Expand-Archive $archive -DestinationPath (Join-Path $env:RUNNER_TEMP 'zig')
+      - name: Build and check both release DLLs
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          python tools/build_release.py --version $version --zig "$env:RUNNER_TEMP/zig/zig-x86_64-windows-0.17.1/zig.exe"
+          if ($LASTEXITCODE) { throw 'Release DLL build failed' }
+      - name: Check installer package handling
+        shell: pwsh
+        run: |
+          python tools/check_prebuilt.py
+          if ($LASTEXITCODE) { throw 'Prebuilt checks failed' }
       - name: Package and check the ZIP
         id: package
-        shell: bash
+        shell: pwsh
         run: |
-          archive="$(python3 tools/package.py --version "${GITHUB_REF_NAME#v}")"
-          python3 -m zipfile -t "$archive"
-          name="$(basename "$archive")"
-          (cd dist && sha256sum "$name" > "$name.sha256")
-          printf 'name=%s\n' "$name" >> "$GITHUB_OUTPUT"
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $archive = python tools/package.py --version $version
+          if ($LASTEXITCODE) { throw 'Packaging failed' }
+          python -m zipfile -t $archive
+          if ($LASTEXITCODE) { throw 'ZIP check failed' }
+          $name = Split-Path -Leaf $archive
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$archive.sha256", "$hash  $name`n")
+          "name=$name" >> $env:GITHUB_OUTPUT
       - name: Attest build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:

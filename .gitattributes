@@ -1,0 +1,2 @@
+# Preserve the exact upstream ABI header bytes used by both supported games.
+src/third_party/nxrecomp/include/**/*.h text eol=lf
