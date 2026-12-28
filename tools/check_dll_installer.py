@@ -18,9 +18,77 @@ import xeno_dll_build
 def main():
     import argparse
     parser = argparse.ArgumentParser(); parser.add_argument('--install', type=Path, required=True); args = parser.parse_args()
-    stock = (args.install / 'work/xeno-dps-xc1de-backup/xc1de_setup.py').read_bytes()
+    stock = deploy.stock_setup(args.install)
     native = deploy.integration(stock.decode().replace('\r\n', '\n'), (ROOT / 'installer/xc1de/legacy_native_link.txt').read_text())
     parent = ROOT / 'obj/installer-checks'; parent.mkdir(parents=True, exist_ok=True)
+    # A genuinely fresh install must create its own backup, then uninstall even
+    # if that backup folder was subsequently removed as temporary build data.
+    with tempfile.TemporaryDirectory(prefix='fresh-', dir=parent) as folder:
+        run = Path(folder)
+        setup = run / 'app/engine/xc1de_setup.py'
+        setup.parent.mkdir(parents=True)
+        setup.write_bytes(stock)
+        (run / 'build').mkdir()
+        (run / 'build/install-manifest.json').write_text('{}')
+        exe = run / 'xc1de_boot.exe'; exe.write_bytes(b'fresh stock executable')
+        include = run / 'app/third_party/nxrecomp/recomp/include/nxrecomp'
+        include.mkdir(parents=True)
+        shutil.copy2(args.install / 'app/third_party/nxrecomp/recomp/include/nxrecomp/ctx.h', include / 'ctx.h')
+        other = run / 'mods/Other Mod/keep.bin'; other.parent.mkdir(parents=True); other.write_bytes(b'keep')
+        assert not (run / 'work').exists()
+        assert not deploy.legacy_install(run)
+        assert deploy.stock_setup(run) == stock
+        deploy.uninstall(run)  # Fresh/uninstalled folders need no backup either.
+        assert not (run / 'work').exists() and setup.read_bytes() == stock
+        def build_fresh(target, zig, include, output):
+            output.parent.mkdir(parents=True, exist_ok=True); output.write_bytes(b'fresh DLL')
+        def rebuild_fresh(install, script):
+            if script == setup:
+                assert deploy.IMPORT in script.read_text()
+                exe.write_bytes(b'loader executable')
+            else:
+                assert deploy.IMPORT not in script.read_text()
+                exe.write_bytes(b'restored stock executable')
+        with patch.object(deploy, 'validate_install', return_value=('runtime', 0)), \
+             patch.object(deploy.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
+             patch.object(deploy, 'rebuild', side_effect=rebuild_fresh), \
+             patch.object(xeno_dll_build, 'build_dll', side_effect=build_fresh):
+            deploy.install_loadable(run)
+            backup = run / 'work/xeno-dps-xc1de-backup'
+            assert (backup / 'xc1de_setup.py').read_bytes() == stock
+            assert (backup / 'xc1de_boot.exe').read_bytes() == b'fresh stock executable'
+            for file in backup.iterdir(): file.unlink()
+            backup.rmdir()
+            # Detection and recovery must not require a pre-existing backup.
+            assert not deploy.legacy_install(run)
+            assert deploy.stock_setup(run) == stock
+            # Unknown modifications cannot be recovered or overwritten.
+            live = setup.read_bytes()
+            setup.write_bytes(live + b'\n# unrelated integration\n')
+            try: deploy.uninstall(run)
+            except ValueError: pass
+            else: raise AssertionError('Unknown setup edits were removed without a backup')
+            assert not backup.exists()
+            assert (run / 'xeno-combat-tools.dll').read_bytes() == b'fresh DLL'
+            setup.write_bytes(live)
+            deploy.uninstall(run)
+            assert setup.read_bytes() == stock and not (run / 'xeno-combat-tools.dll').exists()
+            assert not (run / 'xeno-combat-tools.dll.sha256').exists()
+            assert not (backup / 'xc1de_boot.exe').exists()  # Never call a modded EXE stock.
+            assert other.read_bytes() == b'keep'
+            # Reinstall when the setup backup is missing also recovers safely.
+            setup.write_bytes(live)
+            (backup / 'xc1de_setup.py').unlink(); backup.rmdir()
+            deploy.install_loadable(run)
+            assert (backup / 'xc1de_setup.py').read_bytes() == stock
+            assert other.read_bytes() == b'keep'
+        # All recognized earlier integrations can recover the same exact setup.
+        (backup / 'xc1de_setup.py').unlink(); backup.rmdir()
+        for link in (deploy.PORT_LINK, *deploy.legacy_links()):
+            for newline in ('\n', '\r\n'):
+                text = stock.decode().replace('\r\n', '\n')
+                setup.write_bytes(deploy.integration(text, link).replace('\n', newline).encode())
+                assert deploy.stock_setup(run) == text.replace('\n', newline).encode()
     with tempfile.TemporaryDirectory(prefix='owned-', dir=parent) as folder:
         run = Path(folder)
         def put(name, data):
@@ -78,7 +146,7 @@ def main():
         assert (run / 'xeno-combat-tools.dll').read_bytes() == b'unrecognized DLL belonging to someone else'
         assert (run / 'mods/Other Mod/romfs/keep.bin').read_bytes() == b'other mod'
         assert (run / 'nxrt.ini').read_bytes() == b'other mod selections must survive'
-    print('PASS: legacy restored before DLL install; forced failure restores owned files and preserves other mods/settings; unknown edits refused')
+    print('PASS: fresh install without backup; reinstall/uninstall recovery; legacy restore; rollback and other-mod preservation; unknown edits refused')
 
 
 if __name__ == '__main__': main()

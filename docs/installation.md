@@ -12,6 +12,8 @@ The first install builds a small loader into the executable. Compatible updates 
 
 Rerun the installer to upgrade. Recognized older installations are backed up and restored before the loader is applied. Cleanup is limited to verified files belonging to this mod; unknown changes stop the operation. Other mod folders, saves and profile selections are preserved.
 
+Fresh recomp installs create their own backup. If an existing install's setup backup is missing, install and uninstall can recover it by reversing the mod's exact known changes and checking the recovered stock script. Unknown edits require repairing the setup files through the normal launcher.
+
 Run **Uninstall Xeno Combat Tools.cmd** with the game closed to remove the integration. Monado Next restores its verified original executable; recomp restores its setup script and rebuilds stock using the current cheat selections. Rollback backups are retained in `monado-data/party-dps` or `work/xeno-dps-xc1de-backup` and `work/xeno-dll-transition`.
 
 ## Target settings
