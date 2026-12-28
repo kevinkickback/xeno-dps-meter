@@ -10,6 +10,7 @@ try {
     $game = Join-Path $install 'xcde.exe'
     $runtime = Join-Path $install 'xc2_rt.dll'
     $original = Join-Path $install 'xeno/xcde.original.exe'
+    $originalMarker = Join-Path $install 'xeno/sites-exe.original.sha256'
     $marker = Join-Path $install 'sites-exe.sha256'
     $dllLive = Join-Path $install 'xeno-combat-tools.dll'
     $pinLive = "$dllLive.sha256"
@@ -44,7 +45,7 @@ try {
     $ast = [Management.Automation.Language.Parser]::ParseFile(
         (Join-Path $projectRoot 'installer/monado-next/Install Monado Combat Tools.ps1'), [ref]$tokens, [ref]$errors)
     if ($errors) { throw $errors }
-    foreach ($name in 'Read-Cheat', 'Test-CurrentCheat', 'Test-PreviousCheat', 'Remove-OwnedCombatPackage') {
+    foreach ($name in 'Read-Cheat', 'Test-CurrentCheat', 'Test-PreviousCheat', 'Remove-OwnedCombatPackage', 'Assert-CombatToolsAbsent') {
         $definition = $ast.Find({ param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
         }, $true)
@@ -71,6 +72,30 @@ try {
         throw 'Active/archived combat package remained'
     }
     if ([IO.File]::ReadAllText($selection) -cne "Other Mod`tKeep`r`n") { throw 'Foreign selection changed' }
+    $previous = $null
+    $result = & $uninstallCode
+    if ($result -notcontains '@xeno-result already-removed') { throw 'Clean removal did not report already removed' }
+    foreach ($orphan in 'backup','profile','loader') {
+        if ($orphan -eq 'backup') {
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $original)) > $null
+            [IO.File]::WriteAllText($original, 'recovery data')
+        } elseif ($orphan -eq 'profile') {
+            [IO.Directory]::CreateDirectory($activePackage) > $null
+        } else {
+            [IO.File]::WriteAllText($game, 'orphaned loader: XenoCombatQueryV1')
+        }
+        try { & $uninstallCode; throw 'Orphaned mod was reported as removed' }
+        catch { if ($_.Exception.Message -notmatch 'installation record is missing') { throw } }
+        if ($orphan -eq 'backup') {
+            if (!(Test-Path -LiteralPath $original)) { throw 'Recovery backup was deleted' }
+            Remove-Item -LiteralPath $original
+        } elseif ($orphan -eq 'profile') {
+            if (!(Test-Path -LiteralPath $activePackage)) { throw 'Orphaned package was deleted' }
+            [IO.Directory]::Delete($activePackage)
+        } else {
+            if ([IO.File]::ReadAllText($game) -notmatch 'XenoCombatQueryV1') { throw 'Orphaned loader was changed' }
+        }
+    }
     'PASS: Monado stock restoration precedes cleanup; failures retain backup/DLL; success removes settings and installer state'
 } finally {
     if (![IO.Path]::GetFullPath($install).StartsWith([IO.Path]::GetFullPath($fixtureParent) + '\')) {

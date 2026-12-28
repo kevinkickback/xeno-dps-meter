@@ -89,6 +89,29 @@ function Hash([string]$path) {
     (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
 }
 
+function Assert-CombatToolsAbsent {
+    foreach ($path in $dllLive, $pinLive, $original, $originalMarker) {
+        if (Test-Path -LiteralPath $path) {
+            throw 'The installation record is missing but Combat Tools files remain. Recovery files have been preserved.'
+        }
+    }
+    $profiles = Join-Path $install 'monado-data/profiles'
+    if (Test-Path -LiteralPath $profiles -PathType Container) {
+        foreach ($profileFolder in Get-ChildItem -LiteralPath $profiles -Directory) {
+            foreach ($name in $packageName, $legacyName) {
+                if (Test-Path -LiteralPath (Join-Path $profileFolder.FullName "mods/$name")) {
+                    throw 'The installation record is missing but a Combat Tools profile package remains. No files were removed.'
+                }
+            }
+        }
+    }
+    # A stripped loader still needs its exported DLL query name. Do not label
+    # an orphaned loader executable as a clean, already-removed installation.
+    if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($game)).Contains('XenoCombatQueryV1')) {
+        throw 'The installation record is missing but the executable still contains the Combat Tools loader. Repair the game through Monado Next.'
+    }
+}
+
 function Read-Cheat([string]$path) {
     [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
 }
@@ -243,7 +266,12 @@ try {
     }
     if ($Uninstall) {
         if ($BuildOnly) { throw 'Choose either -BuildOnly or -Uninstall.' }
-        if (!$previous) { throw 'There is no installation record to uninstall.' }
+        if (!$previous) {
+            Assert-CombatToolsAbsent
+            Write-Output '@xeno-result already-removed'
+            Write-Output 'Xeno Combat Tools is already uninstalled from this Monado Next game folder.'
+            return
+        }
         Assert-GameClosed
         Write-XenoStage 25 'Restoring the original executable'
         if ($currentHash -ne $stockHash) { Install-Executable $original }
