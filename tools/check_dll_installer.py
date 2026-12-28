@@ -2,6 +2,7 @@
 """Exercise legacy restore, rollback and ownership refusal in a temporary install."""
 from pathlib import Path
 import hashlib
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -31,6 +32,7 @@ def main():
         (run / 'build').mkdir()
         (run / 'build/install-manifest.json').write_text('{}')
         exe = run / 'xc1de_boot.exe'; exe.write_bytes(b'fresh stock executable')
+        (run / 'xeno-dps.ini').write_text('[Overlay]\nX=42\n')
         include = run / 'app/third_party/nxrecomp/recomp/include/nxrecomp'
         include.mkdir(parents=True)
         shutil.copy2(args.install / 'app/third_party/nxrecomp/recomp/include/nxrecomp/ctx.h', include / 'ctx.h')
@@ -40,12 +42,16 @@ def main():
         assert deploy.stock_setup(run) == stock
         deploy.uninstall(run)  # Fresh/uninstalled folders need no backup either.
         assert not (run / 'work').exists() and setup.read_bytes() == stock
+        payload = [b'fresh DLL']
         def build_fresh(target, zig, include, output):
-            output.parent.mkdir(parents=True, exist_ok=True); output.write_bytes(b'fresh DLL')
+            output.parent.mkdir(parents=True, exist_ok=True); output.write_bytes(payload[0])
         def rebuild_fresh(install, script):
             if script == setup:
                 assert deploy.IMPORT in script.read_text()
-                exe.write_bytes(b'loader executable')
+                candidate = run / 'candidate.exe'; candidate.write_bytes(b'loader executable')
+                spec = importlib.util.spec_from_file_location('fixture_port', setup.parent / 'xeno_dps_port.py')
+                port = importlib.util.module_from_spec(spec); spec.loader.exec_module(port)
+                port.install_boot(candidate, exe)
             else:
                 assert deploy.IMPORT not in script.read_text()
                 exe.write_bytes(b'restored stock executable')
@@ -54,11 +60,21 @@ def main():
              patch.object(deploy, 'rebuild', side_effect=rebuild_fresh), \
              patch.object(xeno_dll_build, 'build_dll', side_effect=build_fresh):
             deploy.install_loadable(run)
-            backup = run / 'work/xeno-dps-xc1de-backup'
+            backup = run / 'xeno/backup'
             assert (backup / 'xc1de_setup.py').read_bytes() == stock
             assert not (backup / 'xc1de_boot.exe').exists()
             assert not (backup / 'install-manifest.json').exists()
-            assert not (run / 'work/xeno-dll-transition').exists()
+            assert not (run / 'xeno/rollback').exists()
+            assert (run / 'xeno.ini').read_text() == '[Overlay]\nX=42\n'
+            assert not (run / 'xeno-dps.ini').exists()
+            exe_before = exe.read_bytes()
+            backup_before = (backup / 'xc1de_setup.py').read_bytes()
+            payload[0] = b'updated DLL'
+            with patch.object(deploy, 'rebuild', side_effect=AssertionError('DLL update tried to relink')):
+                deploy.install_loadable(run, mod_only=True)
+            assert exe.read_bytes() == exe_before
+            assert (backup / 'xc1de_setup.py').read_bytes() == backup_before
+            assert (run / 'xeno-combat-tools.dll').read_bytes() == b'updated DLL'
             for file in backup.iterdir(): file.unlink()
             backup.rmdir()
             # Detection and recovery must not require a pre-existing backup.
@@ -71,19 +87,22 @@ def main():
             except ValueError: pass
             else: raise AssertionError('Unknown setup edits were removed without a backup')
             assert not backup.exists()
-            assert (run / 'xeno-combat-tools.dll').read_bytes() == b'fresh DLL'
+            assert (run / 'xeno-combat-tools.dll').read_bytes() == b'updated DLL'
             setup.write_bytes(live)
             deploy.uninstall(run)
             assert setup.read_bytes() == stock and not (run / 'xeno-combat-tools.dll').exists()
             assert not (run / 'xeno-combat-tools.dll.sha256').exists()
             assert not (backup / 'xc1de_boot.exe').exists()  # Never call a modded EXE stock.
             assert other.read_bytes() == b'keep'
+            assert not (run / 'xeno').exists()
+            assert not (run / 'xeno.ini').exists()
+            assert not (run / 'build/xeno-dps').exists()
             # Reinstall when the setup backup is missing also recovers safely.
             setup.write_bytes(live)
-            (backup / 'xc1de_setup.py').unlink(); backup.rmdir()
+            assert not backup.exists()
             deploy.install_loadable(run)
             assert (backup / 'xc1de_setup.py').read_bytes() == stock
-            assert not (run / 'work/xeno-dll-transition').exists()
+            assert not (run / 'xeno/rollback').exists()
             assert other.read_bytes() == b'keep'
         # All recognized earlier integrations can recover the same exact setup.
         (backup / 'xc1de_setup.py').unlink(); backup.rmdir()
@@ -126,7 +145,7 @@ def main():
             except RuntimeError: pass
             else: raise AssertionError('Forced failure was ignored')
         assert events == ['restore-old', 'new-loader']
-        retained = list((run / 'work/xeno-dll-transition').glob('*/manifest.json'))
+        retained = list((run / 'xeno/rollback').glob('*/manifest.json'))
         assert len(retained) == 1  # Failed upgrades retain their recovery snapshot.
         for name, data in originals.items(): assert (run / name).read_bytes() == data, name
         assert not (run / 'xeno-combat-tools.dll').exists()

@@ -32,7 +32,7 @@ The meter remembers its position, hides in menus and detected cutscenes, and kee
 
 ### Quick Arts
 
-On Monado Next, **Quick Arts** is one live toggle for direct controls, native prompts and diamonds. On recomp, `DirectArts=1` and `DiamondArts=1` under `[Controls]` in `xeno-dps.ini` default on; edit with the game closed. [Target settings](installation.md#target-settings)
+On Monado Next, **Quick Arts** is one live toggle for direct controls, native prompts and diamonds. On recomp, `DirectArts=1` and `DiamondArts=1` under `[Controls]` in `xeno.ini` default on; edit with the game closed. [Target settings](installation.md#target-settings)
 
 | Position | Left diamond | Right diamond (Switch / Xbox) |
 |---|---|---|

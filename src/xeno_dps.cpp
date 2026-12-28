@@ -127,13 +127,12 @@ const char* ProfileStatus(unsigned active) {
 std::atomic<uint64_t> observedWorld{0};
 std::atomic<uint64_t> lastDamageWorld{0};
 bool standalone = false;
+constexpr auto MeterSettings = L"xeno.ini";
 #ifdef XENO_DPS_XC1DE
 constexpr bool xc1dePort = true;
-constexpr auto MeterSettings = L"xeno-dps.ini";
 constexpr auto StatusLog = "xeno-dps-status.tsv";
 #else
 constexpr bool xc1dePort = false;
-constexpr auto MeterSettings = L"monado-dps.ini";
 constexpr auto StatusLog = "monado-dps-status.tsv";
 #endif
 

@@ -16,6 +16,7 @@ FILES = (
     "docs/installation.md",
     "docs/dll-mod.md",
     "installer/Manage Xeno Combat Tools.ps1",
+    "installer/xeno_files.py",
     "installer/monado-next/Install Monado Combat Tools.ps1",
     "installer/monado-next/build.py",
     "installer/monado-next/BB7B2F62784F5FAA.txt",

@@ -61,7 +61,7 @@ if ($Profile -notmatch '^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$' -or $Profile -match 
 $game = Join-Path $install 'xcde.exe'
 $runtime = Join-Path $install 'xc2_rt.dll'
 $marker = Join-Path $install 'monado-data/sites-exe.sha256'
-$state = Join-Path $install 'monado-data/party-dps'
+$state = Join-Path $install 'xeno'
 $manifest = Join-Path $state 'installation.json'
 $original = Join-Path $state 'xcde.original.exe'
 $originalMarker = Join-Path $state 'sites-exe.original.sha256'
@@ -176,6 +176,9 @@ try {
         (Hash $bundledRuntime) -ne $supportedRuntimeHash) {
         throw 'The launcher is configured to sync a different runtime on its next launch.'
     }
+    $fileManager = Join-Path $projectRoot 'installer/xeno_files.py'
+    & $python -B $fileManager --install $install --target monado --action migrate
+    if ($LASTEXITCODE) { throw 'The existing Xeno installer files could not be migrated safely.' }
     $currentHash = Hash $game
     $currentMarker = (Get-Content -LiteralPath $marker -Raw).Trim()
     $previous = $null
@@ -238,7 +241,9 @@ try {
             }
         }
         if ((Hash $runtime) -ne $runtimeHash) { throw 'The runtime DLL changed outside this installer during the operation.' }
-        Write-Output "Original executable restored. Backup retained at $original"
+        & $python -B $fileManager --install $install --target monado --action cleanup
+        if ($LASTEXITCODE) { throw 'Stock restored, but some mod files could not be cleaned up. See the error above.' }
+        Write-Output 'Original executable restored; owned mod files, settings and backups removed.'
         return
     }
 
@@ -447,13 +452,10 @@ try {
         }
         throw $installError
     }
-    $liveSettings = Join-Path $install 'monado-dps.ini'
-    $testSettings = Join-Path $projectRoot 'stage/monado-dps.ini'
-    if (!(Test-Path -LiteralPath $liveSettings) -and (Test-Path -LiteralPath $testSettings -PathType Leaf)) {
-        Write-AtomicText $liveSettings (Get-Content -LiteralPath $testSettings -Raw)
-    }
     Write-Output "Installed in the '$Profile' profile. Use the normal Play button and choose the Xeno Combat Tools options under F1 > Cheats."
     if (!$needsLoader -and !$Rebuild) { Write-Output 'DLL-only update complete; the game executable is unchanged.' }
+    & $python -B $fileManager --install $install --target monado --action settings
+    if ($LASTEXITCODE) { throw 'The mod was installed, but its settings could not be migrated.' }
     Write-Output "Original executable backup: $original"
 } finally {
     if ($ownsLock) { $lock.ReleaseMutex() }

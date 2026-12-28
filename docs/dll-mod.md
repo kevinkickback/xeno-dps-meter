@@ -44,6 +44,7 @@ Run with the bundled Python against a completed recomp installation:
 python tools/check_controls.py --install <recomp-folder>
 python tools/check_dll.py --install <recomp-folder>
 python tools/check_dll_installer.py --install <recomp-folder>
+python tools/check_installer_files.py
 python tools/package.py --version 0.0.0
 ```
 

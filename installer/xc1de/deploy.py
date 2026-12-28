@@ -17,6 +17,8 @@ import zlib
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "installer"))
+import xeno_files
 PORT_FILES = ("xeno_dps_port.py", "xeno_dps_signatures.py", "xeno_dps_meter.cpp",
               "xeno_dps_prompt_hud.wilay", "xeno_dps_prompt_ps.rgba",
               "xeno_hook_build.py", "xeno_hook_sites.def", "xeno_hook_words.json", "xeno_hooks.h",
@@ -162,9 +164,10 @@ def legacy_links():
 
 def stock_setup(install):
     """Read a backup, accept a fresh setup, or reverse exact recognized edits."""
-    original = install / 'work/xeno-dps-xc1de-backup/xc1de_setup.py'
-    if original.is_file():
-        return original.read_bytes()
+    for relative in ('xeno/backup/xc1de_setup.py', 'work/xeno-dps-xc1de-backup/xc1de_setup.py'):
+        original = xeno_files.safe(install, install / relative)
+        if original.is_file():
+            return original.read_bytes()
     live = (install / 'app/engine/xc1de_setup.py').read_bytes()
     text = live.decode('utf-8').replace('\r\n', '\n')
     if IMPORT not in text:
@@ -189,10 +192,13 @@ def stock_setup(install):
 
 
 def save_setup_backup(install, stock, live):
-    backup = install / 'work/xeno-dps-xc1de-backup'
+    backup = install / 'xeno/backup'
     original = backup / 'xc1de_setup.py'
     if original.exists():
+        if original.read_bytes() != stock:
+            raise ValueError("The saved setup backup differs from the verified original.")
         return
+    xeno_files.safe(install, backup)
     backup.mkdir(parents=True, exist_ok=True)
     replace_bytes(original, stock)
     # Uninstall rebuilds stock from the current selections; it only needs this
@@ -238,7 +244,7 @@ def deploy(install):
     validate_install(install)
     engine = install / "app/engine"
     setup = engine / "xc1de_setup.py"
-    backup = install / "work/xeno-dps-xc1de-backup"
+    backup = install / "xeno/backup"
     original = backup / setup.name
     live = setup.read_bytes()
     if IMPORT.encode() in live.replace(b"\r\n", b"\n"):
@@ -308,6 +314,15 @@ def uninstall(install):
     if pin.exists() and (pin.is_symlink() or not payload_record.is_file() or pin.read_text().strip().lower() != json.loads(payload_record.read_text()).get('sha256', '').lower()):
         raise ValueError('An unknown checksum file will not be deleted.')
 
+    allowed = {'app/engine/' + Path(name).as_posix() for name in PORT_FILES} | {'app/engine/' + BCDEC.as_posix(), 'app/engine/xc1de_setup.py'}
+    record = json.loads(payload_record.read_text()) if payload_record.is_file() else {}
+    for name, expected in record.get('files', {}).items():
+        if name not in allowed:
+            raise ValueError('The ownership record contains an unexpected path.')
+        path = xeno_files.safe(install, install / name)
+        if path.is_file() and digest(path) != expected:
+            raise ValueError(f'A mod file has external edits and will not be deleted: {name}')
+
     save_setup_backup(install, stock, live)
 
     # Relink the current cheat selection using the original setup logic. The
@@ -342,7 +357,8 @@ def uninstall(install):
     finally:
         candidate.unlink(missing_ok=True)
         temporary.unlink(missing_ok=True)
-    print("Xeno Combat Tools removed and the stock XC1DE executable rebuilt with the current cheat settings.")
+    xeno_files.cleanup(install, "recomp")
+    print("Xeno Combat Tools removed, stock executable rebuilt, and owned installer files cleaned up.")
 
 
 def legacy_install(install):
@@ -404,7 +420,7 @@ def install_loadable(install, mod_only=False):
     if subprocess.run(['powershell.exe', '-NoProfile', '-Command',
         'if (Get-Process xc1de_boot -ErrorAction SilentlyContinue) { exit 1 }']).returncode:
         raise ValueError('Close the recomp game before updating the mod.')
-    for relative in ('app/engine', 'build/xeno-dps'):
+    for relative in ('app/engine', 'build/xeno-dps', 'xeno'):
         path = install / relative
         if path.exists() and path.resolve() != path.absolute():
             raise ValueError(f'Redirected integration path is not allowed: {path}')
@@ -437,7 +453,7 @@ def install_loadable(install, mod_only=False):
     names = ['app/engine/xc1de_setup.py', 'xc1de_boot.exe', 'build/install-manifest.json', 'build/link-stamp.json',
         'build/xeno-dps/boot.sha256', 'build/xeno-dps/loader.json', 'build/xeno-dps/payload.json', 'xeno-combat-tools.dll', 'xeno-combat-tools.dll.sha256']
     names += ['app/engine/' + str(name) for name in PORT_FILES] + ['app/engine/' + str(BCDEC)]
-    snapshot = install / 'work/xeno-dll-transition' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    snapshot = install / 'xeno/rollback' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     snapshot.mkdir(parents=True)
     saved = {}
     for name in names:
@@ -484,10 +500,21 @@ def install_loadable(install, mod_only=False):
                 replace_bytes(path, (snapshot / name).read_bytes())
         print(f'Upgrade failed; prior owned integration restored from {snapshot}', file=sys.stderr)
         raise
+    xeno_files.settings(install, 'recomp')
+    old_backup = install / 'work/xeno-dps-xc1de-backup'
+    old_script = xeno_files.safe(install, old_backup / 'xc1de_setup.py')
+    new_script = install / 'xeno/backup/xc1de_setup.py'
+    if old_script.is_file() and old_script.read_bytes() == new_script.read_bytes():
+        old_script.unlink()
+        xeno_files.empty_dirs(install, old_backup)
+        try:
+            (install / 'work').rmdir()
+        except OSError:
+            pass
     # This directory was created for this transaction only. Keep it on failure
     # for recovery, but do not accumulate full EXE/source copies after success.
     try:
-        parent = (install / 'work/xeno-dll-transition').resolve()
+        parent = (install / 'xeno/rollback').resolve()
         if snapshot.is_symlink() or snapshot.resolve().parent != parent:
             raise ValueError('The temporary rollback directory moved; it was not removed.')
         shutil.rmtree(snapshot)
@@ -516,6 +543,7 @@ if __name__ == "__main__":
         elif args.uninstall:
             if legacy_install(install):
                 restore_prior_stock(install)
+                xeno_files.cleanup(install, "recomp")
             else:
                 uninstall(install)
         else:
