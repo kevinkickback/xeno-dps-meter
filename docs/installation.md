@@ -23,29 +23,32 @@ Successful removal then deletes this mod's backup, DLL, settings, logs, support 
 | | Monado Next | XC1DE NS2 Recomp |
 |---|---|---|
 | Enable features | **F1 → Cheats → Xeno Combat Tools** | INI settings below; meter sections enabled after install |
-| Quick Arts | One live toggle bundles direct controls, native prompts and diamonds | `DirectArts=1` and `DiamondArts=1` under `[Controls]` |
+| Quick Arts | F1 is the master enable; the universal shortcut/INI setting pauses and resumes it | Universal shortcut/INI setting controls the complete feature |
 | Settings file, beside the EXE | `xeno.ini` | `xeno.ini` |
 | Status log, beside the EXE | `monado-dps-status.tsv` | `xeno-dps-status.tsv` |
 | After a game rebuild | Rerun the installer if the loader is replaced | The setup integration keeps the loader installed |
 
-Both targets use **`xeno.ini`** beside the EXE. The installer migrates older `xeno-dps.ini` / `monado-dps.ini` settings, or creates a minimal default file on a fresh install. Updates preserve it; uninstall removes it. Monado's feature switches still live in F1, while recomp's Quick Arts switches use the INI.
+Both targets use **`xeno.ini`** beside the EXE. The installer migrates older `xeno-dps.ini` / `monado-dps.ini` settings, or creates a minimal default file on a fresh install. Updates preserve it; uninstall removes it. Monado's F1 switches remain the master enables. The shared `QuickArts` INI preference controls whether its enabled Quick Arts feature is currently active.
 
-On Monado Next, select your existing custom profile before upgrading. Keep **Xeno Combat Tools** checked under **Mods & cheats → Installed packages**. If the active profile is **Vanilla**, installation creates a **DPS Meter** profile. Fresh installs start with F1 feature toggles off. **Quick Arts**, **Show DPS Meter**, and **Show Combo Arts Cooldowns** are independent; Quick Arts itself is a packed layout/control toggle. Monado ignores the recomp-only INI control overrides.
+On Monado Next, select your existing custom profile before upgrading. Keep **Xeno Combat Tools** checked under **Mods & cheats → Installed packages**. If the active profile is **Vanilla**, installation creates a **DPS Meter** profile. Fresh installs start with F1 feature toggles off. **Quick Arts**, **Show DPS Meter**, and **Show Combo Arts Cooldowns** are independent; Quick Arts itself is a packed layout/control toggle. The Quick Arts shortcut works only while its F1 master is checked. Its saved local pause state does not change that checkbox.
 
-On recomp, direct controls and diamonds default on. Edit these settings with the game closed and relaunch:
+On both targets, one setting bundles direct controls, prompts and diamonds:
 
 ```ini
 [Controls]
-DirectArts=1
-DiamondArts=1
+QuickArts=1
 ```
 
-Set both to `0` to restore stock controls and the horizontal row. `DiamondArts=0` alone keeps direct controls with the row.
+Set `QuickArts=0` to restore stock controls and the horizontal row. **F2** or **hold Select/View/−, then click R3** changes this setting live and saves it. INI edits are also picked up during play (within about 250 ms). Older `DirectArts` / `DiamondArts` keys are removed during upgrade; an existing `QuickArts` value wins, otherwise either old setting being off produces `QuickArts=0`. Other settings and comments are retained.
+
+Select acts as the modifier while held; a Select-only tap is passed to the game on release. Release both buttons before another toggle. Menus, timing circles, quest results and visible ally B prompts retain input priority. L3+R3 keeps its original single-tap and hold behavior; it has no third action.
+
+Keyboard shortcuts are **F2** for Quick Arts, **Shift+F2** for meter visibility, and **Ctrl+F2** to unlock/lock meter movement. F8/F9 were retired because of native debug/trace overlaps. If F2 is assigned to the native FPS counter, F1 menu or a keyboard binding, these F2 shortcuts are disabled. A conflicting native `overlay_pad` chord disables the controller shortcut. Shortcut registration also refuses keys reserved by another application. Conflicts are reported in the target status log; settings are rechecked during play.
 
 ## Meter preferences and troubleshooting
 
 The [README](README.md#-controls) lists keyboard and controller controls. Both targets remember the panel position. Their INI files also support `Theme=native` or `Theme=compact`, `Opacity` from 100 to 255, and `HideDuringEvents=0` to keep the panel visible in detected events. Set `X=-2` and `Y=-1` to reset its position to the lower-left corner.
 
-If the meter is missing, try **F8** and check Monado's active package and F1 toggles. `xeno-loader-status.tsv` reports missing DLLs, checksum failures or API incompatibility; these leave stock behavior active. Repair missing build files or a mismatched runtime through the normal launcher before reinstalling. Updated game or launcher versions need a compatibility check.
+If the meter is missing, try **Shift + F2** and check Monado's active package and F1 toggles. `xeno-loader-status.tsv` reports missing DLLs, checksum failures or API incompatibility; these leave stock behavior active. Repair missing build files or a mismatched runtime through the normal launcher before reinstalling. Updated game or launcher versions need a compatibility check.
 
 The meter counts finalized direct and linked damage events, including possible overkill. Multi-hit Arts can contribute multiple events; misses and zero damage are excluded. Native battle results close the fight when available. A 4.5-second gap without tracked damage is the fallback and can split an encounter. Hiding the panel does not stop tracking.

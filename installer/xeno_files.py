@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Migrate and remove explicitly owned installer files; preserve unknown files."""
 import argparse
+import configparser
 import hashlib
 import os
 from pathlib import Path
@@ -56,10 +57,37 @@ def settings(root, target):
         move_file(root, old, root / 'xeno.ini')
     config = safe(root, root / 'xeno.ini')
     if not config.exists():
-        text = '[Overlay]\nX=-2\nY=-1\n'
-        if target == 'recomp':
-            text += '\n[Controls]\nDirectArts=1\nDiamondArts=1\n'
+        text = '[Overlay]\nX=-2\nY=-1\n\n[Controls]\nQuickArts=1\n'
         config.write_text(text, encoding='utf-8')
+    # Migrate only our control keys, retaining unrelated preferences/comments.
+    raw = config.read_bytes()
+    text = raw.decode('utf-8-sig')
+    parsed = configparser.ConfigParser(interpolation=None, strict=False, inline_comment_prefixes=(';', '#'))
+    parsed.read_string(text)
+    section = next((name for name in parsed.sections() if name.lower() == 'controls'), None)
+    if section:
+        direct = parsed.getint(section, 'DirectArts', fallback=1) == 1
+        diamond = parsed.getint(section, 'DiamondArts', fallback=int(direct)) == 1
+        enabled = parsed.getint(section, 'QuickArts', fallback=int(direct and diamond)) == 1
+    else:
+        enabled = True
+    eol = '\r\n' if '\r\n' in text else '\n'
+    output = []; in_controls = inserted = False
+    for line in text.splitlines(keepends=True):
+        heading = re.match(r'^\s*\[([^]]+)\]', line)
+        if heading:
+            in_controls = heading[1].lower() == 'controls'
+            output.append(line)
+            if in_controls and not inserted:
+                if not line.endswith(('\n', '\r')): output.append(eol)
+                output.append(f'QuickArts={int(enabled)}{eol}'); inserted = True
+        elif not (in_controls and re.match(r'^\s*(?:DirectArts|DiamondArts|QuickArts)\s*=', line, re.I)):
+            output.append(line)
+    if not inserted:
+        output.append(f'{eol}[Controls]{eol}QuickArts={int(enabled)}{eol}')
+    migrated = (b'\xef\xbb\xbf' if raw.startswith(b'\xef\xbb\xbf') else b'') + ''.join(output).encode('utf-8')
+    if migrated != raw:
+        config.write_bytes(migrated)
     if target == 'monado':
         # These are transaction history, not the required original EXE. This
         # action is called only after a successful installation.

@@ -65,7 +65,8 @@ def main():
             assert not (backup / 'xc1de_boot.exe').exists()
             assert not (backup / 'install-manifest.json').exists()
             assert not (run / 'xeno/rollback').exists()
-            assert (run / 'xeno.ini').read_text() == '[Overlay]\nX=42\n'
+            assert (run / 'xeno.ini').read_text().startswith('[Overlay]\nX=42\n')
+            assert 'QuickArts=1' in (run / 'xeno.ini').read_text()
             assert not (run / 'xeno-dps.ini').exists()
             exe_before = exe.read_bytes()
             backup_before = (backup / 'xc1de_setup.py').read_bytes()

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cwchar>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -109,7 +110,10 @@ constexpr unsigned QuickArtsFeature = 4;
 constexpr unsigned PanelFeatures = DamageFeature | CooldownFeature;
 constexpr std::string_view QuickArtsToggle = "Xeno Combat Tools\tQuick Arts";
 std::atomic<uint64_t> nativeQteOwner{0}, nativeActionPrompt{0}, nativeQuestPrompt{0};
-bool directArtsRequested = true;
+std::atomic<bool> quickArtsRequested{true};
+std::atomic<bool> quickArtsMasterEnabled{true};
+std::atomic<bool> quickPadShortcutAvailable{true};
+std::atomic<unsigned> quickToggleRequests{0};
 std::filesystem::path profileMods;
 std::atomic<unsigned> features{0};
 const char* ProfileStatus(unsigned active) {
@@ -166,8 +170,8 @@ std::wstring_view InstalledPackage() {
     return {};
 }
 
-unsigned ProfileFeatures() {
-    if (standalone || xc1dePort) return PanelFeatures | (directArtsRequested ? QuickArtsFeature : 0);
+unsigned ProfileMasterFeatures() {
+    if (standalone || xc1dePort) return PanelFeatures | QuickArtsFeature;
     const auto installed = InstalledPackage();
     if (installed.empty()) return 0;
     if (HasLine(profileMods / L".disabled.txt", "Xeno Combat Tools")) return 0;
@@ -175,6 +179,11 @@ unsigned ProfileFeatures() {
     return (HasLine(selected, DpsToggle) ? DamageFeature : 0) |
         (HasLine(selected, CooldownToggle) ? CooldownFeature : 0) |
         (HasLine(selected, QuickArtsToggle) ? QuickArtsFeature : 0);
+}
+
+unsigned ProfileFeatures() {
+    const auto master = ProfileMasterFeatures();
+    return quickArtsRequested.load(std::memory_order_relaxed) ? master : master & ~QuickArtsFeature;
 }
 
 void SetFeatures(unsigned enabled) {
@@ -198,10 +207,12 @@ void SetFeatures(unsigned enabled) {
 constexpr WPARAM ToggleHotkey = 1;
 constexpr WPARAM MoveHotkey = 2;
 constexpr WPARAM FirstArrowHotkey = 3;
+constexpr WPARAM QuickArtsHotkey = 7;
 
 // Nintendo Npad button bits, after the runtime applies controller mappings.
 constexpr uint64_t PadB = 1ULL << 1;
 constexpr uint64_t PadSticks = (1ULL << 4) | (1ULL << 5);
+constexpr uint64_t QuickPadChord = (1ULL << 11) | (1ULL << 5); // Minus/View + R3
 constexpr uint64_t PadLeft = 1ULL << 12;
 constexpr uint64_t PadUp = 1ULL << 13;
 constexpr uint64_t PadRight = 1ULL << 14;
@@ -215,7 +226,6 @@ constexpr std::array<uint64_t, 4> ArtDirectionButtons{PadLeft, PadUp, PadDown, P
 constexpr uint64_t ArtFaceMask = 0xf;
 constexpr ULONGLONG ArtSampleTimeout = 120;
 constexpr uint64_t NativeArtOrder = 0x7100A0B378ULL;
-bool diamondArtsRequested = false;
 std::atomic<bool> diamondArtsApplied{false};
 
 constexpr POINT ArtSlotPosition(int slot, bool diamond) {
@@ -333,6 +343,39 @@ struct ControllerShortcuts {
 
 SRWLOCK controllerLock = SRWLOCK_INIT;
 ControllerShortcuts controller;
+struct QuickArtsShortcut {
+    uint64_t previous = 0, sample = 0, lastRaw = 0, lastOutput = 0;
+    bool pending = false, consumed = false, fired = false, sampled = false;
+    uint64_t Update(uint64_t buttons, uint64_t sampleNumber, bool allowed) {
+        fired = false;
+        if (sampled && sample == sampleNumber && lastRaw == buttons && allowed) return lastOutput;
+        const auto fresh = buttons & ~previous;
+        previous = buttons;
+        uint64_t output = buttons;
+        if (!allowed) {
+            pending = consumed = false;
+        } else if (consumed) {
+            output &= ~QuickPadChord;
+            if (!(buttons & QuickPadChord)) consumed = false;
+        } else {
+            constexpr auto select = 1ULL << 11, r3 = 1ULL << 5;
+            if (buttons & ~QuickPadChord) pending = false;
+            if (buttons == select && (fresh & select)) pending = true;
+            if (pending && buttons == QuickPadChord && (fresh & r3)) {
+                consumed = fired = true;
+                pending = false;
+                output &= ~QuickPadChord;
+            } else if (pending && !(buttons & select)) {
+                // Replay an ordinary Select tap on release, once per sample.
+                pending = false;
+                if (!buttons) output |= select;
+            } else if (pending) output &= ~select;
+        }
+        sampled = true; sample = sampleNumber; lastRaw = buttons; lastOutput = output;
+        return output;
+    }
+};
+std::array<QuickArtsShortcut, 9> quickArtShortcuts{};
 std::atomic<bool> controllerAllowed{false};
 constexpr uint32_t NoController = UINT32_MAX;
 uint32_t controllerId = NoController;
@@ -354,6 +397,13 @@ ControllerInput TakeControllerInput(bool allowed, bool cancel, ULONGLONG now) {
     } else if (cancel) {
         controller.moving = false;
         controller.handledChord = true;
+    }
+    if (!allowed) {
+        for (auto& shortcut : quickArtShortcuts) {
+            shortcut.pending = shortcut.consumed = shortcut.fired = false;
+            shortcut.sampled = false;
+        }
+        quickToggleRequests.store(0, std::memory_order_relaxed);
     }
     if (!allowed || !(active & QuickArtsFeature) || controller.moving || controller.chord) {
         artCapturePalette = artCaptureVtable = 0;
@@ -1276,7 +1326,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     }
     if (unlockedPanel) {
         SelectObject(dc, caption);
-        DrawTextLine(dc, L"D-pad or arrows to move   B / F9 to lock", {titleLeft, area.bottom - FooterHeight,
+        DrawTextLine(dc, L"D-pad or arrows to move   B / Ctrl+F2 to lock", {titleLeft, area.bottom - FooterHeight,
             right, area.bottom - 2}, DT_LEFT, gold);
     }
     SelectObject(dc, oldFont);
@@ -1691,6 +1741,65 @@ void UpdateArtHints(std::array<HWND, 4>& hints, HWND owner, HINSTANCE instance, 
     }
 }
 
+bool QuickKeyboardAvailable(const wchar_t* controlsFile, const wchar_t* runtimeFile = L"nxrt.ini") {
+    for (const auto requested : {controlsFile, runtimeFile}) {
+        wchar_t file[MAX_PATH]{};
+        const auto length = GetFullPathNameW(requested, std::size(file), file, nullptr);
+        if (!length || length >= std::size(file)) return false;
+        wchar_t value[256]{};
+        GetPrivateProfileStringW(L"fps", L"key", L"F10", value, std::size(value), file);
+        if (_wcsicmp(value, L"F2") == 0) return false;
+        GetPrivateProfileStringW(L"gfx", L"overlay_key", L"F1", value, std::size(value), file);
+        if (_wcsicmp(value, L"F2") == 0) return false;
+        wchar_t sections[16384]{};
+        if (GetPrivateProfileSectionNamesW(sections, std::size(sections), file) >= std::size(sections) - 2) return false;
+        for (auto section = sections; *section; section += std::wcslen(section) + 1) {
+            if (_wcsnicmp(section, L"bindings.", 9) != 0) continue;
+            GetPrivateProfileStringW(section, L"F2", L"", value, std::size(value), file);
+            if (*value && _wcsicmp(value, L"none") != 0) return false;
+        }
+    }
+    return true;
+}
+
+bool QuickControllerAvailable(const wchar_t* controlsFile, const wchar_t* runtimeFile = L"nxrt.ini") {
+    for (const auto requested : {controlsFile, runtimeFile}) {
+        wchar_t file[MAX_PATH]{};
+        const auto length = GetFullPathNameW(requested, std::size(file), file, nullptr);
+        if (!length || length >= std::size(file)) return false;
+        wchar_t value[256]{};
+        GetPrivateProfileStringW(L"gfx", L"overlay_pad", L"minus+plus", value, std::size(value), file);
+        std::wstring chord(value);
+        std::transform(chord.begin(), chord.end(), chord.begin(), [](wchar_t c) { return std::towlower(c); });
+        uint64_t mask = 0;
+        size_t start = 0;
+        while (start < chord.size()) {
+            const auto end = chord.find(L'+', start);
+            const auto name = chord.substr(start, end == std::wstring::npos ? end : end - start);
+            if (name == L"minus") mask |= 1ULL << 11;
+            else if (name == L"rstick") mask |= 1ULL << 5;
+            else if (name != L"none") mask |= 1ULL << 63;
+            if (end == std::wstring::npos) break;
+            start = end + 1;
+        }
+        if (mask && !(mask & ~QuickPadChord)) return false;
+    }
+    return true;
+}
+
+bool ToggleQuickArts() {
+    if (!quickArtsMasterEnabled.load(std::memory_order_relaxed) || !settingsFile[0]) return false;
+    const bool next = !quickArtsRequested.load(std::memory_order_relaxed);
+    if (!WritePrivateProfileStringW(L"Controls", L"QuickArts", next ? L"1" : L"0", settingsFile)) {
+        Status("quick-arts", "settings-write-failed");
+        return false;
+    }
+    quickArtsRequested.store(next, std::memory_order_relaxed);
+    SetFeatures(ProfileFeatures());
+    Status("quick-arts", next ? "enabled-by-shortcut" : "disabled-by-shortcut");
+    return true;
+}
+
 DWORD WINAPI HudThread(void*) {
     const auto instance = GetModuleHandleW(nullptr);
     constexpr auto className = L"MonadoNextDpsOverlay";
@@ -1714,6 +1823,10 @@ DWORD WINAPI HudThread(void*) {
     std::array<HWND, 4> artHints{};
     wchar_t controlsFile[MAX_PATH]{};
     GetFullPathNameW(L"controls.ini", std::size(controlsFile), controlsFile, nullptr);
+    bool quickKeyboardAvailable = QuickKeyboardAvailable(controlsFile);
+    quickPadShortcutAvailable = QuickControllerAvailable(controlsFile);
+    if (!quickKeyboardAvailable) Status("quick-arts-key", "F2-conflict-disabled");
+    if (!quickPadShortcutAvailable) Status("quick-arts-pad", "native-overlay-conflict-disabled");
     ArtHintSettings artHintSettings{};
     ArtGlyphs artGlyphs{};
     bool artHintsLoaded = false;
@@ -1721,12 +1834,11 @@ DWORD WINAPI HudThread(void*) {
     ArtHintSettings directionHintSettings{};
     ArtGlyphs directionGlyphs{};
     bool enabled = true;
-    bool heldToggle = false;
-    bool heldMove = false;
     bool hotkeysActive = false;
     bool toggleRegistered = false;
     bool moveRegistered = false;
     bool arrowsActive = false;
+    bool quickHotkeysActive = false, quickRegistered = false;
     bool keyboardMove = false;
     HudState hudState = HudState::Waiting;
     const char* lastHudReason = nullptr;
@@ -1737,11 +1849,13 @@ DWORD WINAPI HudThread(void*) {
     for (;;) {
         bool togglePressed = false;
         bool movePressed = false;
+        bool quickPressed = false;
         POINT nudge{};
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             if (message.message == WM_HOTKEY) {
                 togglePressed |= message.wParam == ToggleHotkey;
                 movePressed |= message.wParam == MoveHotkey;
+                quickPressed |= message.wParam == QuickArtsHotkey;
                 if (message.wParam == FirstArrowHotkey) nudge.x -= 16;
                 if (message.wParam == FirstArrowHotkey + 1) nudge.y -= 16;
                 if (message.wParam == FirstArrowHotkey + 2) nudge.x += 16;
@@ -1757,6 +1871,16 @@ DWORD WINAPI HudThread(void*) {
         const auto now = GetTickCount64();
         if (now - lastProfileCheck >= 250) {
             lastProfileCheck = now;
+            const bool keyboardAvailable = QuickKeyboardAvailable(controlsFile);
+            if (keyboardAvailable != quickKeyboardAvailable)
+                Status("quick-arts-key", keyboardAvailable ? "F2-available" : "F2-conflict-disabled");
+            quickKeyboardAvailable = keyboardAvailable;
+            const bool padAvailable = QuickControllerAvailable(controlsFile);
+            if (padAvailable != quickPadShortcutAvailable.load(std::memory_order_relaxed))
+                Status("quick-arts-pad", padAvailable ? "Select+R3-available" : "native-overlay-conflict-disabled");
+            quickPadShortcutAvailable = padAvailable;
+            quickArtsMasterEnabled = (ProfileMasterFeatures() & QuickArtsFeature) != 0;
+            quickArtsRequested = GetPrivateProfileIntW(L"Controls", L"QuickArts", 1, settingsFile) == 1;
             const auto active = ProfileFeatures();
             const auto previous = features.load(std::memory_order_relaxed);
             if (active != previous) {
@@ -1766,6 +1890,20 @@ DWORD WINAPI HudThread(void*) {
                 if (!(active & PanelFeatures) || !(previous & PanelFeatures)) keyboardMove = unlocked = false;
             }
         }
+        const bool wantQuickHotkey = foreground && quickKeyboardAvailable && quickArtsMasterEnabled.load(std::memory_order_relaxed);
+        if (wantQuickHotkey != quickHotkeysActive) {
+            quickHotkeysActive = wantQuickHotkey;
+            if (wantQuickHotkey) {
+                quickRegistered = RegisterHotKey(nullptr, QuickArtsHotkey, MOD_NOREPEAT, VK_F2);
+                if (!quickRegistered) Status("quick-arts-key", "F2-already-registered-disabled");
+            } else {
+                if (quickRegistered) UnregisterHotKey(nullptr, QuickArtsHotkey);
+                quickRegistered = false;
+            }
+        }
+        const auto quickRequests = quickToggleRequests.exchange(0, std::memory_order_relaxed);
+        if ((((quickPressed && wantQuickHotkey) ? 1U : 0U) + quickRequests) % 2 && foreground && ReadHudState(true) == HudState::Gameplay)
+            ToggleQuickArts();
         const auto active = features.load(std::memory_order_relaxed);
         const bool showPanel = (active & PanelFeatures) != 0;
         const bool quickArts = (active & QuickArtsFeature) != 0;
@@ -1777,29 +1915,19 @@ DWORD WINAPI HudThread(void*) {
             artHintsLoaded = true;
             Status("art-prompts", HasArtGlyphs(artGlyphs) ? "game-art" : "text-fallback");
         }
-        const bool wantHotkeys = foreground && showPanel;
+        const bool wantHotkeys = foreground && showPanel && quickKeyboardAvailable;
         if (wantHotkeys != hotkeysActive) {
             hotkeysActive = wantHotkeys;
             if (wantHotkeys) {
-                toggleRegistered = RegisterHotKey(nullptr, ToggleHotkey, MOD_NOREPEAT, VK_F8);
-                moveRegistered = RegisterHotKey(nullptr, MoveHotkey, MOD_NOREPEAT, VK_F9);
+                toggleRegistered = RegisterHotKey(nullptr, ToggleHotkey, MOD_NOREPEAT | MOD_SHIFT, VK_F2);
+                moveRegistered = RegisterHotKey(nullptr, MoveHotkey, MOD_NOREPEAT | MOD_CONTROL, VK_F2);
+                if (!toggleRegistered) Status("meter-key", "Shift+F2-already-registered-disabled");
+                if (!moveRegistered) Status("meter-key", "Ctrl+F2-already-registered-disabled");
             } else {
                 if (toggleRegistered) UnregisterHotKey(nullptr, ToggleHotkey);
                 if (moveRegistered) UnregisterHotKey(nullptr, MoveHotkey);
                 toggleRegistered = moveRegistered = false;
             }
-        }
-        if (!active) {
-            TakeControllerInput(false, false, now);
-            if (arrowsActive) {
-                for (int i = 0; i < 4; ++i) UnregisterHotKey(nullptr, FirstArrowHotkey + i);
-                arrowsActive = false;
-            }
-            if (hud && IsWindowVisible(hud)) ShowWindow(hud, SW_HIDE);
-            if (artHintsLoaded) UpdateArtHints(artHints, nullptr, instance, 0, artHintSettings, artGlyphs);
-            if (artHintsLoaded) UpdateArtHints(directionHints, nullptr, instance, 0, directionHintSettings, directionGlyphs);
-            Sleep(50);
-            continue;
         }
         if (!IsWindow(gameWindow) || !IsWindowVisible(gameWindow) || !IsWindow(hud)) {
             for (auto& hint : artHints) {
@@ -1831,12 +1959,8 @@ DWORD WINAPI HudThread(void*) {
                 continue;
             }
         }
-        const bool f8 = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
-        const bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
-        const bool keyboardToggle = wantHotkeys && (togglePressed || (!toggleRegistered && f8 && !heldToggle));
-        const bool moveRequested = wantHotkeys && (movePressed || (!moveRegistered && f9 && !heldMove));
-        heldToggle = f8;
-        heldMove = f9;
+        const bool keyboardToggle = wantHotkeys && togglePressed;
+        const bool moveRequested = wantHotkeys && movePressed;
         if (now - lastStateCheck >= 100) {
             lastStateCheck = now;
             const char* reason = nullptr;
@@ -2013,7 +2137,7 @@ void MonadoDpsQuestPrompt(Ctx* context, bool active) {
 
 void MonadoDpsDirectModifier(Ctx* context) {
     const auto palette = context->x[0];
-    if (!directArtsRequested || !(features.load(std::memory_order_relaxed) & QuickArtsFeature) ||
+    if (!quickArtsRequested || !(features.load(std::memory_order_relaxed) & QuickArtsFeature) ||
         !controllerAllowed.load(std::memory_order_relaxed) || !ArtCombatActive() ||
         NativeTimingCircle() || NativeQuestPrompt() || ReadHudState(true) != HudState::Gameplay ||
         !DirectCapturePalette(palette)) return;
@@ -2050,18 +2174,24 @@ void MonadoDpsController(Ctx* context) {
     AcquireSRWLockExclusive(&controllerLock);
     const auto active = features.load(std::memory_order_relaxed);
     const bool inField = controllerAllowed.load(std::memory_order_relaxed);
+    auto& quickShortcut = quickArtShortcuts[id == 0x20 ? 8 : id];
+    filtered = quickShortcut.Update(buttons, Guest<uint64_t>(state), inField && !fullHandoff && !allyB &&
+        !(GetAsyncKeyState(VK_F1) & 0x8000) &&
+        !controller.moving && !controller.chord && quickArtsMasterEnabled.load(std::memory_order_relaxed) &&
+        quickPadShortcutAvailable.load(std::memory_order_relaxed));
+    if (quickShortcut.fired) quickToggleRequests.fetch_add(1, std::memory_order_relaxed);
     if (fullHandoff || allyB) { controller = {}; controllerId = NoController; }
     if (!fullHandoff && !allyB && inField && (active & PanelFeatures)) {
         if (controllerId == NoController && (buttons & PadSticks) == PadSticks) controllerId = id;
         if (controllerId == id) {
             lastControllerSample = GetTickCount64();
-            filtered = controller.Update(buttons, lastControllerSample);
+            filtered = controller.Update(filtered, lastControllerSample);
             if (!controller.moving && !controller.chord && !controller.consumed) controllerId = NoController;
         }
     }
     auto& input = artInputs[id == 0x20 ? 8 : id];
     const auto now = GetTickCount64();
-    const bool centerChord = directArtsRequested && ((buttons & ArtTriggers) == ArtTriggers || input.centerBypass);
+    const bool centerChord = quickArtsRequested && ((buttons & ArtTriggers) == ArtTriggers || input.centerBypass);
     const bool allowed = (active & QuickArtsFeature) && inField && !controller.moving && !controller.chord;
     const auto routing = allowed ? LiveDirectPalette() : 0;
     const auto palette = centerChord || (routing && OrdinaryArtPalette(routing)) ? routing : 0;
@@ -2073,8 +2203,7 @@ void MonadoDpsController(Ctx* context) {
 }
 
 bool DiamondArtsEnabled() {
-    return standalone || xc1dePort ? diamondArtsRequested :
-        (features.load(std::memory_order_relaxed) & QuickArtsFeature) != 0;
+    return (features.load(std::memory_order_relaxed) & QuickArtsFeature) != 0;
 }
 
 struct ArtLayoutState {
@@ -2195,11 +2324,11 @@ int MonadoDpsArtShortcut(Ctx* context) {
     for (auto& input : artInputs) {
         // Camera release can trail the SDK poll by a frame. Keep a fresh focus
         // request through that modifier lock, but never through modal handoff.
-        if (directArtsRequested && input.request == 9 && field && DirectCapturePalette(palette) &&
+        if (quickArtsRequested && input.request == 9 && field && DirectCapturePalette(palette) &&
             !Guest<uint32_t>(palette + 0x5c) && (Guest<uint32_t>(palette + 0x54) & 4) &&
             input.requestPalette == palette && now - input.requestedAt < 750) continue;
-        if (slot < 0 && (directArtsRequested && input.request == 9 ? centerAllowed : allowed) && input.requestPalette == palette && now - input.requestedAt <
-            (directArtsRequested && input.request == 9 ? 750 : ArtSampleTimeout) &&
+        if (slot < 0 && (quickArtsRequested && input.request == 9 ? centerAllowed : allowed) && input.requestPalette == palette && now - input.requestedAt <
+            (quickArtsRequested && input.request == 9 ? 750 : ArtSampleTimeout) &&
             !(NativeAllyInteraction() && input.request == 7))
             slot = input.request;
         input.request = -1;
@@ -2207,7 +2336,7 @@ int MonadoDpsArtShortcut(Ctx* context) {
     ReleaseSRWLockExclusive(&controllerLock);
     if (slot < 0 || Guest<uint32_t>(palette + 0x50) || ReadHudState(true) != HudState::Gameplay) return -1;
 
-    if (directArtsRequested && slot == 9) return 9; // Native hook focuses center without confirming.
+    if (quickArtsRequested && slot == 9) return 9; // Native hook focuses center without confirming.
 
     // The regular palette stores IDs in native order, which alternates sides.
     // High IDs represent system commands, and zero represents an empty slot.
@@ -2230,10 +2359,10 @@ void MonadoDpsStart() {
     trace = GetEnvironmentVariableA("MONADO_DPS_TRACE", value, sizeof(value)) != 0 && value[0] == '1';
     const auto length = GetFullPathNameW(MeterSettings, MAX_PATH, settingsFile, nullptr);
     if (!length || length >= MAX_PATH) settingsFile[0] = 0;
-    if (settingsFile[0] && (standalone || xc1dePort)) {
-        directArtsRequested = GetPrivateProfileIntW(L"Controls", L"DirectArts", 1, settingsFile) == 1;
-        diamondArtsRequested = GetPrivateProfileIntW(L"Controls", L"DiamondArts", directArtsRequested ? 1 : 0, settingsFile) == 1;
+    if (settingsFile[0]) {
+        quickArtsRequested = GetPrivateProfileIntW(L"Controls", L"QuickArts", 1, settingsFile) == 1;
     }
+    quickArtsMasterEnabled = (ProfileMasterFeatures() & QuickArtsFeature) != 0;
     const auto active = ProfileFeatures();
     SetFeatures(active);
     Status("profile", ProfileStatus(active));
@@ -2242,7 +2371,8 @@ void MonadoDpsStart() {
 }
 
 void MonadoDpsObserveWorld(uint64_t world) {
-    if (features.load(std::memory_order_relaxed) && world >= 0x2000000000ULL && world < 0x8000000000ULL)
+    // Retain field visibility while every feature is off so live shortcuts can resume.
+    if (world >= 0x2000000000ULL && world < 0x8000000000ULL)
         observedWorld.store(world, std::memory_order_relaxed);
 }
 

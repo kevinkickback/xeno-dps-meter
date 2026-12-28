@@ -23,7 +23,7 @@ def main():
         state_note = put('xeno/notes.txt', b'user file')
         put('xeno-dps.ini', b'[Controls]\nDirectArts=0\n')
         owned.settings(root, 'recomp')
-        assert (root / 'xeno.ini').read_bytes() == b'[Controls]\nDirectArts=0\n'
+        assert (root / 'xeno.ini').read_bytes() == b'[Controls]\nQuickArts=0\n'
         assert not (root / 'xeno-dps.ini').exists()
         # Never overwrite a separately configured new file.
         put('xeno-dps.ini', b'different settings')
@@ -60,13 +60,26 @@ def main():
         put('monado-dps.ini', b'[Overlay]\nX=18\n')
         owned.migrate_monado(root); owned.settings(root, 'monado')
         assert (root / 'xeno/xcde.original.exe').read_bytes() == b'original exe'
-        assert (root / 'xeno.ini').read_bytes() == b'[Overlay]\nX=18\n'
+        assert (root / 'xeno.ini').read_bytes().startswith(b'[Overlay]\nX=18\n')
+        assert b'QuickArts=1' in (root / 'xeno.ini').read_bytes()
         owned.cleanup(root, 'monado')
         assert not (root / 'xeno/installation.json').exists()
         assert not (root / 'xeno/xcde.original.exe').exists()
         assert not (root / 'xeno.ini').exists()
         assert (root / 'monado-data/party-dps/notes.txt').read_bytes() == b'user note'
         assert state_note.read_bytes() == b'user file' and ini.read_bytes() == b'cheat selections'
+        for direct, diamond, expected in ((1, 1, 1), (1, 0, 0), (0, 1, 0), (0, 0, 0)):
+            put('xeno.ini', f'; keep comment\r\n[Overlay]\r\nX=42\r\n[Controls]\r\nDirectArts={direct}\r\nDiamondArts={diamond}\r\nOtherOption=7\r\n'.encode())
+            owned.settings(root, 'recomp')
+            migrated = (root / 'xeno.ini').read_bytes()
+            assert f'QuickArts={expected}\r\n'.encode() in migrated
+            assert b'DirectArts=' not in migrated and b'DiamondArts=' not in migrated
+            assert migrated.startswith(b'; keep comment\r\n') and b'OtherOption=7' in migrated and b'X=42' in migrated
+            owned.settings(root, 'recomp')
+            assert (root / 'xeno.ini').read_bytes() == migrated
+        put('xeno.ini', b'[Controls]\nQuickArts=1\nDirectArts=0\nDiamondArts=0\n')
+        owned.settings(root, 'monado')
+        assert (root / 'xeno.ini').read_bytes() == b'[Controls]\nQuickArts=1\n'
     print('PASS: xeno.ini/state migration, complete owned cleanup, and preservation of saves, cheats and unknown files')
 
 

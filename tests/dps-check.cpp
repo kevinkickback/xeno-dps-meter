@@ -8,6 +8,12 @@ template<typename T> void Put(uint64_t address, T value) {
     *reinterpret_cast<T*>(address) = value;
 }
 
+void QuickArtsForTest(bool enabled) {
+    quickArtsRequested = enabled;
+    if (enabled) features.fetch_or(QuickArtsFeature);
+    else features.fetch_and(~QuickArtsFeature);
+}
+
 int main() {
     assert(!ProfileFeatures());
     profileMods = std::filesystem::temp_directory_path() /
@@ -31,9 +37,24 @@ int main() {
     std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tShow DPS Meter\n";
     assert(ProfileFeatures() == (DamageFeature | CooldownFeature));
     std::ofstream(selector) << "Xeno Combat Tools\tQuick Arts\n";
-    directArtsRequested = false; // Monado uses one profile toggle, independent of recomp INI settings.
-    assert(ProfileFeatures() == QuickArtsFeature);
-    directArtsRequested = true;
+    QuickArtsForTest(false);
+    assert(ProfileMasterFeatures() == QuickArtsFeature && ProfileFeatures() == 0);
+    const auto quickConfig = std::filesystem::temp_directory_path() /
+        ("xeno-quick-arts-" + std::to_string(GetCurrentProcessId()) + ".ini");
+    const auto savedSettings = std::wstring(settingsFile);
+    std::wcsncpy(settingsFile, quickConfig.c_str(), std::size(settingsFile) - 1);
+    std::ofstream(quickConfig) << "[Overlay]\nX=123\n[Controls]\nQuickArts=0\n";
+    quickArtsMasterEnabled = false;
+    assert(!ToggleQuickArts() && !quickArtsRequested);
+    quickArtsMasterEnabled = true;
+    assert(ToggleQuickArts() && quickArtsRequested && ProfileFeatures() == QuickArtsFeature);
+    assert(GetPrivateProfileIntW(L"Controls", L"QuickArts", 0, settingsFile) == 1);
+    assert(ToggleQuickArts() && !quickArtsRequested && features == 0);
+    assert(ToggleQuickArts() && quickArtsRequested && features == QuickArtsFeature); // Resume with every effective feature off.
+    assert(GetPrivateProfileIntW(L"Overlay", L"X", 0, settingsFile) == 123);
+    std::wcsncpy(settingsFile, savedSettings.c_str(), std::size(settingsFile) - 1);
+    std::filesystem::remove(quickConfig);
+    QuickArtsForTest(true);
     std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tShow DPS Meter\n";
     assert(ProfileFeatures() == (QuickArtsFeature | DamageFeature));
     std::ofstream(disabledMods) << "Xeno Combat Tools\n";
@@ -49,9 +70,9 @@ int main() {
     profileMods.clear();
     standalone = true;
     assert(ProfileFeatures());
-    directArtsRequested = true;
+    QuickArtsForTest(true);
     assert((ProfileFeatures() & QuickArtsFeature) != 0); // The direct switch enables shortcuts in recomp.
-    directArtsRequested = false;
+    QuickArtsForTest(false);
     SetFeatures(DamageFeature | CooldownFeature);
 
     constexpr uint64_t palette = 0x123;
@@ -200,6 +221,47 @@ int main() {
     assert(PanelWidth == 499 && PanelHeight(3, false, false) == 188);
 
     ControllerShortcuts pad;
+    {
+        constexpr auto select = 1ULL << 11, r3 = 1ULL << 5;
+        QuickArtsShortcut quick;
+        assert(quick.Update(select, 1, true) == 0 && quick.pending && !quick.fired);
+        assert(quick.Update(select, 2, true) == 0 && !quick.fired);
+        assert(quick.Update(QuickPadChord, 3, true) == 0 && quick.fired);
+        assert(quick.Update(QuickPadChord, 3, true) == 0 && !quick.fired);
+        assert(quick.Update(QuickPadChord, 4, true) == 0 && !quick.fired);
+        assert(quick.Update(r3, 5, true) == 0 && !quick.fired);
+        assert(quick.Update(0, 6, true) == 0);
+        assert(quick.Update(select, 7, true) == 0);
+        assert(quick.Update(0, 8, true) == select); // Ordinary Select remains a tap, on release.
+        assert(quick.Update(0, 8, true) == select && !quick.fired); // Same sampling number returns the same pulse.
+        assert(quick.Update(0, 9, true) == 0);
+        assert(quick.Update(r3, 10, true) == r3); // R3 alone remains native.
+        assert(quick.Update(0, 11, true) == 0);
+        assert(quick.Update(PadSticks, 12, true) == PadSticks && !quick.fired);
+        assert(quick.Update(0, 13, true) == 0);
+        assert(quick.Update(select, 14, true) == 0);
+        assert(quick.Update(select | (1ULL << 10), 15, true) == (select | (1ULL << 10))); // Native menu combo is not stolen.
+        assert(quick.Update(0, 16, true) == 0);
+        assert(quick.Update(select, 17, true) == 0);
+        assert(quick.Update(QuickPadChord, 18, false) == QuickPadChord && !quick.fired); // Master off/context handoff.
+        assert(quick.Update(0, 19, true) == 0);
+    }
+    {
+        const auto conflict = std::filesystem::temp_directory_path() /
+            ("xeno-shortcut-bindings-" + std::to_string(GetCurrentProcessId()) + ".ini");
+        std::ofstream(conflict) << "[fps]\nkey=F10\n[gfx]\noverlay_key=F1\noverlay_pad=minus+plus\n";
+        assert(QuickKeyboardAvailable(conflict.c_str(), conflict.c_str()));
+        assert(QuickControllerAvailable(conflict.c_str(), conflict.c_str()));
+        std::ofstream(conflict) << "[fps]\nkey=F2\n";
+        assert(!QuickKeyboardAvailable(conflict.c_str(), conflict.c_str()));
+        std::ofstream(conflict) << "[bindings.all]\nF2=btn_a\n";
+        assert(!QuickKeyboardAvailable(conflict.c_str(), conflict.c_str()));
+        std::ofstream(conflict) << "[gfx]\noverlay_pad=minus+rstick\n";
+        assert(!QuickControllerAvailable(conflict.c_str(), conflict.c_str()));
+        std::ofstream(conflict) << "[gfx]\noverlay_pad=minus\n";
+        assert(!QuickControllerAvailable(conflict.c_str(), conflict.c_str()));
+        std::filesystem::remove(conflict);
+    }
     constexpr uint64_t otherButton = 1ULL << 7;
     assert(pad.Update(PadSticks | otherButton, 1000) == otherButton);
     assert(pad.Update(PadSticks >> 1 & PadSticks, 1080) == 0);
@@ -257,6 +319,23 @@ int main() {
             assert(shown == expected);
         }
         TakeControllerInput(false, false, GetTickCount64());
+        const auto savedFeatures = features.load();
+        features = 0;
+        quickArtsMasterEnabled = true;
+        controllerAllowed = true;
+        Put<uint64_t>(base + 0x200, 1);
+        Put<uint64_t>(base + 0x208, 1ULL << 11);
+        MonadoDpsController(&padContext);
+        assert(Guest<uint64_t>(base + 0x208) == 0);
+        Put<uint64_t>(base + 0x200, 2);
+        Put<uint64_t>(base + 0x208, QuickPadChord);
+        MonadoDpsController(&padContext);
+        assert(Guest<uint64_t>(base + 0x208) == 0 && quickToggleRequests.exchange(0) == 1);
+        Put<uint64_t>(base + 0x200, 3);
+        Put<uint64_t>(base + 0x208, 0);
+        MonadoDpsController(&padContext);
+        TakeControllerInput(false, false, GetTickCount64());
+        features = savedFeatures;
     }
     const auto frame = base + 0x4000;
     context.x[29] = frame;
@@ -467,7 +546,7 @@ int main() {
         };
         constructPalette(false);
         assert(moves.empty() && !diamondArtsApplied);
-        diamondArtsRequested = true;
+        QuickArtsForTest(true);
         constructPalette(true);
         assert(moves.empty() && !diamondArtsApplied);
         constructPalette(false);
@@ -496,7 +575,7 @@ int main() {
         MonadoDpsArtRefresh(&refresh, translate);
         assert(moves.size() == 32); // No repeated writes while disabled.
         features = QuickArtsFeature;
-        diamondArtsRequested = false; // Monado ignores recomp-only layout overrides.
+        QuickArtsForTest(true); // The master and unified local setting both enable Quick Arts.
         moves.clear();
         MonadoDpsArtRefresh(&refresh, translate);
         assert(moves.size() == 32 && diamondArtsApplied);
@@ -514,7 +593,7 @@ int main() {
         assert(moves.size() == 32 && diamondArtsApplied);
         features = priorFeatures;
         standalone = true;
-        diamondArtsRequested = false;
+        QuickArtsForTest(false);
         diamondArtsApplied = false;
     }
 
@@ -538,7 +617,7 @@ int main() {
             Put<uint16_t>(record + 6, static_cast<uint16_t>(70 + i));
         }
 
-        diamondArtsRequested = true;
+        QuickArtsForTest(true);
         for (const auto firstPosition : {0xa700U, 0xa7d4U}) {
             const float normalization = firstPosition == 0xa7d4 ? 1920.0f : 1280.0f;
             for (size_t i = 0; i < stockX.size(); ++i) {
@@ -573,7 +652,7 @@ int main() {
         Put<uint32_t>(timeline + 70 * 0x40 + 8, 0);
         MonadoDpsArtBackdrop(&context);
         assert(Guest<float>(cache + 0x34) == 0.2125f); // A different timeline is ignored.
-        diamondArtsRequested = false;
+        QuickArtsForTest(false);
         Put<uint32_t>(timeline + 70 * 0x40 + 8, 0xa700);
         MonadoDpsArtBackdrop(&context);
         assert(Guest<float>(cache + 0x34) == 0.2125f);
@@ -605,7 +684,7 @@ int main() {
         controllerSample.x[29] = base + 0x16000;
         controllerSample.x[31] = base + 0x16100;
         Put<uint32_t>(base + 0x16120, 1);
-        directArtsRequested = true;
+        QuickArtsForTest(true);
         Put<uint64_t>(base + 0x16108, 0); MonadoDpsController(&controllerSample);
         Put<uint64_t>(base + 0x16108, PadLeft); MonadoDpsController(&controllerSample);
         assert(Guest<uint64_t>(base + 0x16108) == 0);
@@ -620,7 +699,7 @@ int main() {
         artInputs[0].sampledAt = GetTickCount64();
         assert(MonadoDpsArtShortcut(&battlePalette) == -1);
 
-        directArtsRequested = true;
+        QuickArtsForTest(true);
         artInputs[0] = {};
         Put<uint64_t>(base + 0x16108, 0);
         MonadoDpsController(&controllerSample);
@@ -785,7 +864,7 @@ int main() {
         TakeControllerInput(false, false, GetTickCount64());
         assert(!executablePalette() && !artInputs[0].previousPalette && artInputs[0].request == -1);
         controllerAllowed.store(true);
-        directArtsRequested = false;
+        QuickArtsForTest(false);
         artInputs[0] = {};
         artInputs[0].suppressed = PadLeft | y;
         Put<uint64_t>(base + 0x1000 + 0x150, 0x2000);

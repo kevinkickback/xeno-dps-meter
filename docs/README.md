@@ -22,17 +22,18 @@ Rerun the installer with the game closed to update. Compatible updates replace o
 
 ## 🎮 Controls
 
-| Meter action | Keyboard | Controller |
+| Action | Keyboard | Controller |
 |---|---|---|
-| Show or hide | **F8** | Tap **L3 + R3** while locked |
-| Unlock and move | **F9**, then arrow keys | Hold **L3 + R3**, then D-pad |
-| Lock and keep position | **F9** | **B / Cancel** |
+| Toggle Quick Arts | **F2** | Hold **Select / View / −**, then click **R3** |
+| Show or hide meter | **Shift + F2** | Tap **L3 + R3** while locked |
+| Unlock and move | **Ctrl + F2**, then arrow keys | Hold **L3 + R3**, then D-pad |
+| Lock and keep position | **Ctrl + F2** | **B / Cancel** |
 
-The meter remembers its position, hides in menus and detected cutscenes, and keeps tracking when temporarily hidden.
+The meter remembers its position, hides in menus and detected cutscenes, and keeps tracking when temporarily hidden. F8/F9 are no longer used: they overlap runtime debug/trace controls. The shortcut family uses F2, with configured native-binding conflicts checked automatically.
 
 ### Quick Arts
 
-On Monado Next, **Quick Arts** is one live toggle for direct controls, native prompts and diamonds. On recomp, `DirectArts=1` and `DiamondArts=1` under `[Controls]` in `xeno.ini` default on; edit with the game closed. [Target settings](installation.md#target-settings)
+One `[Controls] QuickArts=1` setting in `xeno.ini` controls direct input, native prompts and diamonds together on both targets. **F2** or **hold Select/View/−, then click R3** toggles it live and saves the preference; no restart is needed. Select alone keeps its stock tap action on release. On Monado Next, **F1 → Cheats → Xeno Combat Tools → Quick Arts** remains the master enable, just as the meter switches do; the shortcut pauses/resumes Quick Arts underneath it without changing its checkbox. [Settings and conflict checks](installation.md#target-settings)
 
 | Position | Left diamond | Right diamond (Switch / Xbox) |
 |---|---|---|
@@ -47,7 +48,7 @@ Hold **LT + RT / ZL + ZR** to focus the center without using it. Use native **Up
 
 Timing circles and quest results release all shortcuts and hide prompts. An actual visible ally interaction prompt releases only **B** (Switch B / Xbox A); nearby allies alone do not. Held buttons must be released after a handoff before they can activate Arts again.
 
-The diamonds also appear with the regular palette during Chain Attacks; use stock Art selection there. **Coverage across all characters, visions and Future Connected is still being tested.** Turn Quick Arts off in Monado, or set both recomp control settings to `0` and relaunch, to restore stock controls and layout.
+The diamonds also appear with the regular palette during Chain Attacks; use stock Art selection there. **Coverage across all characters, visions and Future Connected is still being tested.** Turn Quick Arts off in Monado, or set `QuickArts=0` or use its live shortcut, to restore stock controls and layout.
 
 ## 🛠️ Help and development
 

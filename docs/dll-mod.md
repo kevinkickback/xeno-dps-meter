@@ -36,6 +36,10 @@ Quick Arts selects the equipped visual slot and submits one native confirm; the 
 
 Engage's native battle-focus flag permits direct input during approach before attack range. Both triggers focus the center without confirming and suppress modifier menus until both are released. Timing circles and quest results hand off all buttons; only an actual visible ally interaction prompt reserves B. Held buttons must be released before they can cast again.
 
+Keyboard shortcuts use F2, Shift+F2 and Ctrl+F2. The audit checked the [recomp boot controls](https://github.com/MorpheusCode117/xc1de-ns2-recomp/blob/main/xc1de/src/xc1de_boot.cpp), the [shared Monado boot layer](https://github.com/Duck912/xcde-ns2-recomp/blob/main/xc2/src/xc2_boot.cpp), native overlay bindings and both installed `controls.ini`/`nxrt.ini` files. F1 is settings, F10 FPS, F11 fullscreen and F12 screenshots; F9 traces frames. Recomp additionally uses F3/F4 for navigation, F5 for voice, and F6–F8 for optional voice diagnostics. Its LT/ZL+R3 picker and Minus+Plus settings chord are distinct from our Select-then-R3 gesture. User-remapped F2/native overlay conflicts disable the affected shortcut rather than overriding it.
+
+The local `QuickArts` preference is polled and persisted independently of Monado's F1 master permission. The runtime does not export its cached cheat-toggle API, so shortcuts do not rewrite the F1 checkbox. Field observation and shortcut polling remain active while all effective features are off, allowing a paused Quick Arts feature to be resumed. Context handoffs cancel pending modifier gestures; a Select-only tap is replayed on release, with duplicate native samples returning the same pulse.
+
 ## Validation
 
 Run with the bundled Python against a completed recomp installation:
@@ -50,4 +54,4 @@ python tools/package.py --version 0.0.0
 
 The checks cover input/context guards, layout, damage, actual glyphs, payload registries for both targets, instruction/import contracts, stock-first loader dispatch, ABI and checksum rejection, DLL replacement with an unchanged host, and scoped migration/rollback. Game code, native assets and binaries stay local build outputs. Source packaging CI on Ubuntu does not provide a native Linux game build; supported packages and this Win32 UI target Windows x64.
 
-Gameplay acceptance remains necessary: all eight Arts, both trigger orders and center selection, engage outside attack range, timing circles, visible ally B interactions, quest results, Monado's F1 toggle, remapped controls, Chain Attacks, visions, all characters and Future Connected. Automated tests do not establish complete gameplay compatibility.
+Gameplay acceptance remains necessary: all eight Arts, both trigger orders and center selection, engage outside attack range, timing circles, visible ally B interactions, quest results, Monado's F1 toggle, remapped controls, Chain Attacks, visions, all characters and Future Connected. Check Select-only taps, Select-then-R3 toggles, native Minus+Plus menus, and focus/menu transitions while Select is held. Automated tests do not establish complete gameplay compatibility.

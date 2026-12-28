@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import shutil
 
 
 def main():
@@ -19,6 +20,17 @@ def main():
         parser.error('Use a completed XC1DE installation.')
     destination = root / 'obj/control-checks'
     destination.mkdir(parents=True, exist_ok=True)
+    # A clean game install has no mod-generated prompt files. Prepare local
+    # test fixtures instead of installing assets or writing logs into the game.
+    fixture = destination / 'fixture'
+    engine = fixture / 'app/engine'
+    engine.mkdir(parents=True, exist_ok=True)
+    for name in ('nxrt.ini', 'controls.ini'):
+        source = install / name
+        if source.is_file(): shutil.copy2(source, fixture / name)
+    sys.path.insert(0, str(root / 'installer/xc1de'))
+    from deploy import prepare_prompt_art
+    prepare_prompt_art(install, engine)
     env = os.environ.copy()
     env['ZIG_GLOBAL_CACHE_DIR'] = str(root / 'zig-global')
     env['ZIG_LOCAL_CACHE_DIR'] = str(root / 'zig-local')
@@ -29,7 +41,7 @@ def main():
                         '-I' + str(root / 'src/third_party'), *(['-DXENO_DPS_XC1DE'] if name == 'hooks-recomp-check' else []),
                         str(root / 'tests' / (('hooks-check' if name == 'hooks-recomp-check' else name) + '.cpp')), '-luser32', '-lgdi32', '-o', str(executable)],
                        cwd=root, env=env, check=True)
-        subprocess.run([str(executable)], cwd=install, check=True)
+        subprocess.run([str(executable)], cwd=fixture, check=True)
     subprocess.run([sys.executable, '-B', str(root / 'tools/check_hook_build.py'), '--install', str(install)],
                    cwd=root, env=env, check=True)
     print('PASS: all six control and payload hook checks ran with assertions explicitly enabled', flush=True)
