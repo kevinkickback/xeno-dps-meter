@@ -110,6 +110,7 @@ constexpr unsigned QuickArtsFeature = 4;
 constexpr unsigned PanelFeatures = DamageFeature | CooldownFeature;
 constexpr std::string_view QuickArtsToggle = "Xeno Combat Tools\tQuick Arts";
 bool iniQuickArts = false;
+bool directArtsRequested = false;
 std::filesystem::path profileMods;
 std::atomic<unsigned> features{0};
 const char* ProfileStatus(unsigned active) {
@@ -170,7 +171,7 @@ std::wstring_view InstalledPackage() {
 }
 
 unsigned ProfileFeatures() {
-    if (standalone || xc1dePort) return PanelFeatures | (iniQuickArts ? QuickArtsFeature : 0);
+    if (standalone || xc1dePort) return PanelFeatures | ((iniQuickArts || directArtsRequested) ? QuickArtsFeature : 0);
     const auto installed = InstalledPackage();
     if (installed.empty()) return 0;
     const bool legacy = installed == LegacyPackage;
@@ -217,6 +218,7 @@ constexpr ULONGLONG PadHoldMs = 650;
 constexpr uint64_t ArtBankDirections = PadLeft | PadRight;
 constexpr uint64_t ArtTriggers = (1ULL << 8) | (1ULL << 9);
 constexpr std::array<uint64_t, 4> ArtFaceButtons{1ULL << 3, 1ULL << 2, PadB, 1ULL};
+constexpr std::array<uint64_t, 4> ArtDirectionButtons{PadLeft, PadUp, PadDown, PadRight};
 constexpr uint64_t ArtFaceMask = 0xf;
 constexpr ULONGLONG ArtSampleTimeout = 120;
 constexpr ULONGLONG ArtHoldMs = 120;
@@ -241,18 +243,48 @@ struct ArtShortcutInput {
     uint64_t replay = 0;
     uint64_t sample = 0;
     uint64_t requestPalette = 0;
+    uint64_t previousPalette = 0;
     ULONGLONG pressedAt = 0;
     ULONGLONG sampledAt = 0;
+    ULONGLONG requestedAt = 0;
     int request = -1;
     bool armed = false;
 
-    uint64_t Update(uint64_t buttons, uint64_t sampleNumber, uint64_t palette, ULONGLONG now) {
+    uint64_t Update(uint64_t buttons, uint64_t sampleNumber, uint64_t palette, ULONGLONG now,
+                    bool direct = false) {
         if (sampleNumber != sample || buttons != previous) replay = 0;
         sample = sampleNumber;
         sampledAt = now;
         suppressed &= buttons;
         const auto pressed = buttons & ~previous;
         previous = buttons;
+        if (direct) {
+            heldDirection = replay = 0;
+            armed = palette && !(buttons & (ArtTriggers | PadSticks));
+            if (palette != previousPalette || !armed) request = -1;
+            // A button held across a menu, modifier or palette transition must
+            // be released before it can become an Art shortcut.
+            const bool entered = palette != previousPalette;
+            previousPalette = palette;
+            const auto candidates = (entered ? 0 : pressed) & ~suppressed & (ArtFaceMask | PadDirections);
+            if (armed) {
+                suppressed |= buttons & (ArtFaceMask | PadDirections);
+                // Reject chords and D-pad diagonals instead of choosing an Art
+                // by iteration order. One press produces one native confirm.
+                if (candidates && !(candidates & (candidates - 1)) &&
+                    (buttons & (ArtFaceMask | PadDirections)) == candidates) {
+                    const auto dpad = std::find(ArtDirectionButtons.begin(), ArtDirectionButtons.end(), candidates);
+                    const auto face = std::find(ArtFaceButtons.begin(), ArtFaceButtons.end(), candidates);
+                    if (dpad != ArtDirectionButtons.end() || face != ArtFaceButtons.end()) {
+                        request = dpad != ArtDirectionButtons.end() ? static_cast<int>(dpad - ArtDirectionButtons.begin())
+                            : 5 + static_cast<int>(face - ArtFaceButtons.begin());
+                        requestPalette = palette;
+                        requestedAt = now;
+                    }
+                }
+            }
+            return buttons & ~suppressed;
+        }
         const auto direction = buttons & ArtBankDirections;
         const bool ordinaryInput = palette && !(buttons & (ArtTriggers | PadUp | PadDown)) &&
             direction != ArtBankDirections;
@@ -283,6 +315,7 @@ struct ArtShortcutInput {
             if (button != ArtFaceButtons.end()) {
                 request = static_cast<int>(button - ArtFaceButtons.begin()) + (heldDirection == PadRight ? 5 : 0);
                 requestPalette = palette;
+                requestedAt = now;
             }
         }
         return (buttons & ~suppressed) | replay;
@@ -366,7 +399,8 @@ ControllerInput TakeControllerInput(bool allowed, bool cancel, ULONGLONG now) {
     }
     if (!allowed || !(active & QuickArtsFeature) || controller.moving || controller.chord) {
         artPalette = 0;
-        for (auto& input : artInputs) input.Update(input.previous, input.sample, 0, input.sampledAt);
+        for (auto& input : artInputs)
+            input.Update(input.previous, input.sample, 0, input.sampledAt, directArtsRequested);
     }
     const ControllerInput result{controller.nudge, controller.toggleVisibility, controller.moving};
     controller.nudge = {};
@@ -1297,7 +1331,7 @@ struct ArtHintSettings {
     bool printedLabels = false;
 };
 
-ArtHintSettings LoadArtHintSettings(const wchar_t* ini) {
+ArtHintSettings LoadArtHintSettings(const wchar_t* ini, bool directions = false) {
     const auto read = [ini](const wchar_t* section, const wchar_t* key, const wchar_t* fallback) {
         wchar_t value[48]{};
         GetPrivateProfileStringW(section, key, fallback, value, std::size(value), ini);
@@ -1327,6 +1361,7 @@ ArtHintSettings LoadArtHintSettings(const wchar_t* ini) {
     settings.printedLabels = labelSetting == L"1" || _wcsicmp(labelSetting.c_str(), L"true") == 0 ||
         _wcsicmp(labelSetting.c_str(), L"yes") == 0 || _wcsicmp(labelSetting.c_str(), L"on") == 0;
     constexpr const wchar_t* actions[]{L"y", L"x", L"b", L"a"};
+    constexpr const wchar_t* directionActions[]{L"left", L"up", L"down", L"right"};
     std::array<std::wstring, std::size(keys)> outputs;
     for (size_t i = 0; i < outputs.size(); ++i) outputs[i] = read(L"padmap", keys[i], L"default");
     for (const bool preferStock : {false, true}) {
@@ -1335,7 +1370,7 @@ ArtHintSettings LoadArtHintSettings(const wchar_t* ini) {
             if (stock != preferStock) continue;
             const auto output = stock ? (settings.printedLabels && i < 4 ? mappedFaces[i] : defaults[i]) : outputs[i].c_str();
             for (size_t slot = 0; slot < settings.labels.size(); ++slot) {
-                if (settings.labels[slot].empty() && _wcsicmp(output, actions[slot]) == 0)
+                if (settings.labels[slot].empty() && _wcsicmp(output, directions ? directionActions[slot] : actions[slot]) == 0)
                     settings.labels[slot] = labels[static_cast<int>(settings.style)][i];
             }
         }
@@ -1523,7 +1558,7 @@ uint64_t ArtHintBank(ULONGLONG now) {
     if (artPalette && now - artPaletteSampledAt < ArtSampleTimeout) {
         for (const auto& input : artInputs) {
             if (input.armed && now - input.sampledAt < ArtSampleTimeout) {
-                bank = input.heldDirection;
+                bank = directArtsRequested ? ArtBankDirections : input.heldDirection;
                 break;
             }
         }
@@ -1623,6 +1658,9 @@ DWORD WINAPI HudThread(void*) {
     ArtHintSettings artHintSettings{};
     ArtGlyphs artGlyphs{};
     bool artHintsLoaded = false;
+    std::array<HWND, 4> directionHints{};
+    ArtHintSettings directionHintSettings{};
+    const ArtGlyphs directionGlyphs{}; // D-pad prompts use mapped text labels.
     bool enabled = true;
     bool heldToggle = false;
     bool heldMove = false;
@@ -1674,6 +1712,7 @@ DWORD WINAPI HudThread(void*) {
         const bool quickArts = (active & QuickArtsFeature) != 0;
         if (quickArts && !artHintsLoaded) {
             artHintSettings = LoadArtHintSettings(controlsFile);
+            directionHintSettings = LoadArtHintSettings(controlsFile, true);
             artGlyphs = LoadArtGlyphs(artHintSettings);
             artHintsLoaded = true;
             Status("art-prompts", HasArtGlyphs(artGlyphs) ? "game-art" : "text-fallback");
@@ -1698,11 +1737,16 @@ DWORD WINAPI HudThread(void*) {
             }
             if (hud && IsWindowVisible(hud)) ShowWindow(hud, SW_HIDE);
             if (artHintsLoaded) UpdateArtHints(artHints, nullptr, instance, 0, artHintSettings, artGlyphs);
+            if (artHintsLoaded) UpdateArtHints(directionHints, nullptr, instance, 0, directionHintSettings, directionGlyphs);
             Sleep(50);
             continue;
         }
         if (!IsWindow(gameWindow) || !IsWindowVisible(gameWindow) || !IsWindow(hud)) {
             for (auto& hint : artHints) {
+                if (IsWindow(hint)) DestroyWindow(hint);
+                hint = nullptr;
+            }
+            for (auto& hint : directionHints) {
                 if (IsWindow(hint)) DestroyWindow(hint);
                 hint = nullptr;
             }
@@ -1752,9 +1796,13 @@ DWORD WINAPI HudThread(void*) {
         const bool inForegroundField = foreground && inGameplay && !IsIconic(gameWindow);
         const bool keyboardMoveRequested = inForegroundField && moveRequested;
         const auto controllerInput = TakeControllerInput(inForegroundField, keyboardMoveRequested || keyboardToggle, now);
-        if (artHintsLoaded)
-            UpdateArtHints(artHints, gameWindow, instance, quickArts && inForegroundField ? ArtHintBank(now) : 0,
+        if (artHintsLoaded) {
+            const auto banks = quickArts && inForegroundField ? ArtHintBank(now) : 0;
+            UpdateArtHints(artHints, gameWindow, instance, directArtsRequested ? (banks ? PadRight : 0) : banks,
                 artHintSettings, artGlyphs);
+            UpdateArtHints(directionHints, gameWindow, instance, directArtsRequested && banks ? PadLeft : 0,
+                directionHintSettings, directionGlyphs);
+        }
         if (keyboardToggle || controllerInput.toggleVisibility) enabled = !enabled;
         if (!inForegroundField || !enabled) keyboardMove = false;
         if (keyboardMoveRequested) {
@@ -1892,7 +1940,7 @@ void MonadoDpsController(Ctx* context) {
     const bool allowed = (active & QuickArtsFeature) && inField &&
         now - artPaletteSampledAt < ArtSampleTimeout && !controller.moving && !controller.chord;
     // Finish suppressing captured buttons until release, even after toggling off.
-    filtered = input.Update(filtered, Guest<uint64_t>(state), allowed ? artPalette : 0, now);
+    filtered = input.Update(filtered, Guest<uint64_t>(state), allowed ? artPalette : 0, now, directArtsRequested);
     ReleaseSRWLockExclusive(&controllerLock);
     if (filtered != buttons)
         WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(state + 8), &filtered, sizeof(filtered), nullptr);
@@ -1994,7 +2042,7 @@ int MonadoDpsArtShortcut(Ctx* context) {
     artPalette = allowed ? palette : 0;
     artPaletteSampledAt = now;
     for (auto& input : artInputs) {
-        if (slot < 0 && allowed && input.requestPalette == palette && now - input.sampledAt < ArtSampleTimeout)
+        if (slot < 0 && allowed && input.requestPalette == palette && now - input.requestedAt < ArtSampleTimeout)
             slot = input.request;
         input.request = -1;
     }
@@ -2022,8 +2070,10 @@ void MonadoDpsStart() {
     trace = GetEnvironmentVariableA("MONADO_DPS_TRACE", value, sizeof(value)) != 0 && value[0] == '1';
     const auto length = GetFullPathNameW(MeterSettings, MAX_PATH, settingsFile, nullptr);
     if (!length || length >= MAX_PATH) settingsFile[0] = 0;
-    if (settingsFile[0])
-        diamondArtsRequested = GetPrivateProfileIntW(L"Controls", L"DiamondArts", 0, settingsFile) == 1;
+    if (settingsFile[0]) {
+        directArtsRequested = GetPrivateProfileIntW(L"Controls", L"DirectArts", 0, settingsFile) == 1;
+        diamondArtsRequested = GetPrivateProfileIntW(L"Controls", L"DiamondArts", directArtsRequested ? 1 : 0, settingsFile) == 1;
+    }
     if ((standalone || xc1dePort) && settingsFile[0]) {
         const auto previousSetting = GetPrivateProfileIntW(L"Controls", L"BumperArts", 0, settingsFile);
         iniQuickArts = GetPrivateProfileIntW(L"Controls", L"DpadArts", previousSetting, settingsFile) == 1;

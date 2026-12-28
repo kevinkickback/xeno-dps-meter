@@ -44,6 +44,9 @@ int main() {
     profileMods.clear();
     standalone = true;
     assert(ProfileFeatures());
+    directArtsRequested = true;
+    assert((ProfileFeatures() & QuickArtsFeature) != 0); // Direct mode needs no legacy DpadArts setting.
+    directArtsRequested = false;
     SetFeatures(DamageFeature | CooldownFeature);
 
     constexpr uint64_t palette = 0x123;
@@ -98,10 +101,56 @@ int main() {
     assert(artsInput.Update(PadLeft, 29, palette, 1040 + ArtHoldMs) == 0);
     assert(artsInput.Update(0, 30, palette, 1050 + ArtHoldMs) == 0); // Releasing an armed hold does not scroll.
 
+    // Direct mode uses the same spatial order on both diamonds, skips Talent,
+    // and generates one request per press without a hold delay or scroll replay.
+    for (int i = 0; i < 8; ++i) {
+        ArtShortcutInput direct;
+        const auto button = i < 4 ? ArtDirectionButtons[i] : ArtFaceButtons[i - 4];
+        const int expectedSlot = i < 4 ? i : i + 1;
+        direct.Update(0, 1, palette, 100, true);
+        assert(direct.Update(button, 2, palette, 101, true) == 0);
+        assert(direct.request == expectedSlot && direct.requestPalette == palette && direct.requestedAt == 101);
+        direct.request = -1;
+        assert(direct.Update(button, 2, palette, 102, true) == 0);
+        assert(direct.Update(button, 3, palette, 400, true) == 0 && direct.request == -1);
+        assert(direct.Update(0, 4, palette, 401, true) == 0);
+        direct.Update(button, 5, palette, 402, true);
+        assert(direct.request == expectedSlot);
+        direct.Update(button, 6, 0, 403, true);
+        assert(direct.request == -1);
+        assert(direct.Update(button, 7, 0, 404, true) == 0); // No native confirm after losing the palette.
+        assert(direct.Update(0, 8, 0, 405, true) == 0);
+        assert(direct.Update(button, 9, 0, 406, true) == button); // Exploration input is native.
+        direct.Update(button, 10, palette, 407, true);
+        assert(direct.request == -1); // Entering combat while holding a button cannot cast.
+    }
+    for (const auto modifier : {zl, zr, PadSticks}) {
+        ArtShortcutInput direct;
+        direct.Update(0, 1, palette, 100, true);
+        assert(direct.Update(modifier | a | PadUp, 2, palette, 101, true) == (modifier | a | PadUp));
+        assert(direct.request == -1 && !direct.armed);
+        assert(direct.Update(a, 3, palette, 102, true) == 0 && direct.request == -1);
+        direct.Update(0, 4, palette, 103, true);
+        direct.Update(a, 5, palette, 104, true);
+        assert(direct.request == 8);
+        direct.Update(a, 6, palette + 1, 105, true);
+        assert(direct.request == -1); // A different palette cannot inherit a request.
+    }
+    for (const auto chord : {PadLeft | PadUp, a | y, a | PadDown}) {
+        ArtShortcutInput direct;
+        direct.Update(0, 1, palette, 100, true);
+        assert(direct.Update(chord, 2, palette, 101, true) == 0 && direct.request == -1);
+        const auto remaining = chord & (chord - 1);
+        assert(direct.Update(remaining, 3, palette, 102, true) == 0 && direct.request == -1);
+    }
+
     const auto promptFile = std::filesystem::temp_directory_path() /
         ("xeno-art-prompts-" + std::to_string(GetCurrentProcessId()) + ".ini");
     std::ofstream(promptFile) << "[prompts]\nstyle=xbox\n";
     assert((LoadArtHintSettings(promptFile.c_str()).labels == std::array<std::wstring, 4>{L"X", L"Y", L"A", L"B"}));
+    assert((LoadArtHintSettings(promptFile.c_str(), true).labels == std::array<std::wstring, 4>{L"←", L"↑", L"↓", L"→"}));
+    std::ofstream(promptFile) << "[prompts]\nstyle=xbox\n[padmap]\ndpad_left=up\ndpad_up=left\n";
+    assert((LoadArtHintSettings(promptFile.c_str(), true).labels == std::array<std::wstring, 4>{L"↑", L"←", L"↓", L"→"}));
     std::ofstream(promptFile) << "[prompts]\nstyle=switch\n";
     assert((LoadArtHintSettings(promptFile.c_str()).labels == std::array<std::wstring, 4>{L"Y", L"X", L"B", L"A"}));
     std::ofstream(promptFile) << "[prompts]\nstyle=xbox\n[pad]\nlabel_abxy=1\n[padmap]\nwest=a\nsouth=x\n";
@@ -474,6 +523,42 @@ int main() {
         assert(Guest<uint64_t>(base + 0x16108) == 0);
         assert(MonadoDpsArtShortcut(&battlePalette) == 0);
         assert(MonadoDpsArtShortcut(&battlePalette) == -1); // Exactly one native confirm is queued.
+
+        // Re-reading a held controller sample must not refresh a queued press's
+        // lifetime; blocked palettes must not fire an old request later.
+        artInputs[0].request = 0;
+        artInputs[0].requestPalette = ui;
+        artInputs[0].requestedAt = GetTickCount64() - ArtSampleTimeout - 1;
+        artInputs[0].sampledAt = GetTickCount64();
+        assert(MonadoDpsArtShortcut(&battlePalette) == -1);
+
+        directArtsRequested = true;
+        artInputs[0] = {};
+        Put<uint64_t>(base + 0x16108, 0);
+        MonadoDpsController(&controllerSample);
+        Put<uint64_t>(base + 0x16108, PadLeft);
+        MonadoDpsController(&controllerSample);
+        assert(Guest<uint64_t>(base + 0x16108) == 0);
+        assert(ArtHintBank(GetTickCount64()) == ArtBankDirections);
+        assert(MonadoDpsArtShortcut(&battlePalette) == 0);
+        assert(MonadoDpsArtShortcut(&battlePalette) == -1);
+        // Native slot 8 maps to the rightmost face button; empty and system
+        // command slots still cannot be activated through a shortcut.
+        Put<uint32_t>(NativeArtOrder + 8 * 4, 8);
+        for (const uint16_t id : {uint16_t{0}, uint16_t{0x8000}, uint16_t{16}}) {
+            Put<uint16_t>(ui + 0xc8 + 8 * 0x10, id);
+            Put<uint64_t>(base + 0x16108, 0);
+            MonadoDpsController(&controllerSample);
+            Put<uint64_t>(base + 0x16108, a);
+            MonadoDpsController(&controllerSample);
+            assert(MonadoDpsArtShortcut(&battlePalette) == (id == 16 ? 8 : -1));
+        }
+        TakeControllerInput(false, false, GetTickCount64());
+        assert(!artPalette && !artInputs[0].previousPalette && artInputs[0].request == -1);
+        controllerAllowed.store(true);
+        directArtsRequested = false;
+        artInputs[0] = {};
+        artInputs[0].suppressed = PadLeft | y;
         Put<uint64_t>(base + 0x1000 + 0x150, 0x2000);
         assert(MonadoDpsArtShortcut(&battlePalette) == -1 && !artPalette);
         Put<uint64_t>(base + 0x1000 + 0x150, 0);
@@ -696,5 +781,5 @@ int main() {
     assert(Snapshot().cooldowns[0].combos[1].state == ComboState::NeedsSetup);
     MonadoDpsObserveWorld(world + 0x10000);
     assert(!Snapshot().cooldowns[0].character);
-    std::puts("PASS: controller input, diamond layout, placement, visibility, damage stats, and companion recast snapshots");
+    std::puts("PASS: direct and hold Arts input, mapped prompts, diamond layout, placement, visibility, damage stats, and companion recast snapshots");
 }

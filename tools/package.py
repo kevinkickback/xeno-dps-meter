@@ -15,6 +15,7 @@ FILES = (
     "docs/images/header.png",
     "docs/monado-next.md",
     "docs/xc1de.md",
+    "docs/direct-arts.md",
     "installer/Manage Xeno Combat Tools.ps1",
     "installer/monado-next/Install Monado Combat Tools.ps1",
     "installer/monado-next/build.py",
