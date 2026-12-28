@@ -19,10 +19,11 @@ Write-Host 'Close the game before continuing. Saves and other mods are preserved
 Write-Host ''
 $writer = $null
 $oldProgress = $env:XENO_INSTALL_PROGRESS
-$watch = [Diagnostics.Stopwatch]::StartNew()
+$watch = [Diagnostics.Stopwatch]::new()
 $script:xenoPercent = 0
 $script:xenoWidth = 0
 $script:xenoMessage = ''
+$script:xenoAlreadyRemoved = $false
 function Show-Stage([int]$percent, [string]$message) {
     $script:xenoPercent = [Math]::Max($script:xenoPercent, $percent)
     $script:xenoMessage = $message
@@ -68,7 +69,7 @@ try {
     Write-Host "Game folder: $install"
     if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exeName)) -ErrorAction SilentlyContinue |
         Where-Object { !$_.Path -or $_.Path -ieq $game }) { throw 'Close the game before continuing.' }
-    Write-Host $(if ($Uninstall) { 'Restoring stock integration, then removing only Combat Tools files.' } else { 'First installation builds the loader. Compatible updates replace only the mod DLL.' })
+    Write-Host $(if ($Uninstall) { 'Checking for Combat Tools; restoring stock integration if installed.' } else { 'First installation builds the loader. Compatible updates replace only the mod DLL.' })
     Write-Host ''
     $logRoot = if ($LogDirectory) { $LogDirectory } else { Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Xeno Combat Tools' }
     [IO.Directory]::CreateDirectory($logRoot) > $null
@@ -77,6 +78,7 @@ try {
     $writer.AutoFlush = $true
     $writer.WriteLine("$action; target=$Recomp; game=$game")
     $env:XENO_INSTALL_PROGRESS = '1'
+    $watch.Restart()
     Show-Stage 5 'Checking the selected game'
     $receive = {
         $line = [string]$_
@@ -85,6 +87,7 @@ try {
             return
         }
         $writer.WriteLine(('[{0:HH:mm:ss.fff}] {1}' -f [DateTime]::Now, $line))
+        if ($line -eq '@xeno-result already-removed') { $script:xenoAlreadyRemoved = $true; return }
         if ($line -match '^@xeno-progress ([0-9]+) (.*)$') { Show-Stage ([int]$Matches[1]) $Matches[2] }
         elseif ($line -match '^@xeno-compile ([0-9]+) ([0-9]+)$') {
             $done = [int]$Matches[1]; $total = [int]$Matches[2]
@@ -136,9 +139,10 @@ try {
             $mutex.Dispose()
         }
     }
-    Show-Stage 100 $(if ($Uninstall) { 'Removal complete' } else { 'Installation complete' })
+    $watch.Stop()
+    Show-Stage 100 $(if ($script:xenoAlreadyRemoved) { 'Already removed' } elseif ($Uninstall) { 'Removal complete' } else { 'Installation complete' })
     Write-Host "`n"
-    Write-Host $(if ($Uninstall) { 'Combat Tools removed. You can use your usual launcher.' } else { 'Ready. Start the game with your usual launcher.' })
+    Write-Host $(if ($script:xenoAlreadyRemoved) { 'Combat Tools was already removed. No removal was needed.' } elseif ($Uninstall) { 'Combat Tools removed. You can use your usual launcher.' } else { 'Ready. Start the game with your usual launcher.' })
     if (!$Uninstall -and $Recomp -eq 'MonadoNext') { Write-Host 'New profiles start with Quick Arts, DPS and cooldowns enabled. Updates keep saved choices.' }
     Write-Host ('Completed in {0:N1} seconds.' -f $watch.Elapsed.TotalSeconds)
     Write-Host "Details: $log"

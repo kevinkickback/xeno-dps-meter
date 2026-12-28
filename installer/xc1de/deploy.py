@@ -317,6 +317,7 @@ def uninstall(install):
     setup = engine / "xc1de_setup.py"
     live = setup.read_bytes()
     if IMPORT.encode() not in live.replace(b"\r\n", b"\n"):
+        print('@xeno-result already-removed', flush=True)
         print("Xeno Combat Tools is already uninstalled from this XC1DE game folder.")
         return
     stock = stock_setup(install)

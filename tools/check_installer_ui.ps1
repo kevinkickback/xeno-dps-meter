@@ -16,8 +16,9 @@ try {
     if ((Resolve-XenoGameFolder (Join-Path $game 'xcde.exe') 'xcde.exe') -ne $game) { throw 'EXE selection failed' }
     $backend = Join-Path $installer 'monado-next/Install Monado Combat Tools.ps1'
     @'
-param($InstallDirectory, [switch]$Interactive, [switch]$Uninstall, [switch]$Rebuild)
+param($InstallDirectory, $Profile, [switch]$Interactive, [switch]$Uninstall, [switch]$Rebuild)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'Progress.ps1')
+if ($Profile -eq 'AlreadyRemoved') { Write-Output '@xeno-result already-removed'; return }
 Write-XenoStage 30 'Fixture build'
 Write-Output 'Compiler details only in log'
 & cmd.exe /c 'echo Native compiler warning 1>&2'
@@ -31,13 +32,20 @@ if ($Rebuild) { throw 'Expected fixture failure' }
 '@ | Set-Content -LiteralPath $backend -Encoding UTF8
     $manager = Join-Path $installer 'Manage Xeno Combat Tools.ps1'
     $logs = Join-Path $fixture 'logs'
-    foreach ($mode in 'install','remove','fail') {
+    foreach ($mode in 'install','remove','fail','already-removed') {
         $arguments = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$manager,'-Recomp','MonadoNext',
             '-InstallDirectory',(Join-Path $game 'xcde.exe'),'-LogDirectory',$logs)
         if ($mode -eq 'remove') { $arguments += '-Uninstall' }
         if ($mode -eq 'fail') { $arguments += '-Rebuild' }
+        if ($mode -eq 'already-removed') { $arguments += @('-Uninstall','-Profile','AlreadyRemoved') }
         $output = & powershell.exe @arguments 2>&1 | Out-String
         $code = $LASTEXITCODE
+        if ($mode -eq 'already-removed') {
+            if ($code -or $output -notmatch 'Already removed' -or $output -notmatch 'No removal was needed' -or $output -match 'Removal complete') {
+                throw "Already-removed result is misleading: $output"
+            }
+            continue
+        }
         if ($output -notmatch '3/12 objects complete' -or $output -notmatch '\[00:0[1-9]\]' -or $output -notmatch 'Linking game executable') {
             throw "Live elapsed time or object counts missing: $output"
         }
