@@ -5,6 +5,10 @@ import hashlib
 import json
 import sys
 import tempfile
+import io
+import time
+from contextlib import redirect_stdout
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'installer'))
@@ -12,6 +16,18 @@ import xeno_files as owned
 
 
 def main():
+    output = io.StringIO()
+    with patch.dict('os.environ', {'XENO_INSTALL_PROGRESS': '1'}), redirect_stdout(output):
+        try:
+            with owned.heartbeat(interval=.01):
+                time.sleep(.05)
+                raise RuntimeError('fixture failure')
+        except RuntimeError:
+            pass
+        finished = output.getvalue()
+        time.sleep(.03)
+        assert output.getvalue() == finished  # No stale worker after failure.
+    assert '@xeno-heartbeat\n' in finished
     with tempfile.TemporaryDirectory(prefix='xeno-files-') as temp:
         root = Path(temp).resolve()
         def put(name, data=b'owned'):

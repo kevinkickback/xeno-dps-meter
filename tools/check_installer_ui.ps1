@@ -21,6 +21,11 @@ param($InstallDirectory, [switch]$Interactive, [switch]$Uninstall, [switch]$Rebu
 Write-XenoStage 30 'Fixture build'
 Write-Output 'Compiler details only in log'
 & cmd.exe /c 'echo Native compiler warning 1>&2'
+Write-Output '@xeno-compile 3 12'
+Start-Sleep -Milliseconds 1100
+Write-Output '@xeno-heartbeat'
+Write-Output '@xeno-compile 12 12'
+Write-Output '@xeno-detail Linking game executable'
 Write-XenoStage 70 'Fixture apply'
 if ($Rebuild) { throw 'Expected fixture failure' }
 '@ | Set-Content -LiteralPath $backend -Encoding UTF8
@@ -33,6 +38,9 @@ if ($Rebuild) { throw 'Expected fixture failure' }
         if ($mode -eq 'fail') { $arguments += '-Rebuild' }
         $output = & powershell.exe @arguments 2>&1 | Out-String
         $code = $LASTEXITCODE
+        if ($output -notmatch '3/12 objects complete' -or $output -notmatch '\[00:0[1-9]\]' -or $output -notmatch 'Linking game executable') {
+            throw "Live elapsed time or object counts missing: $output"
+        }
         if ($mode -eq 'fail') {
             if ($code -ne 1 -or $output -notmatch 'Expected fixture failure' -or $output -match '100%') { throw "Failure UI incorrect: $output" }
         } else {
@@ -42,7 +50,7 @@ if ($Rebuild) { throw 'Expected fixture failure' }
         $log = Join-Path $logs $(if ($mode -eq 'remove') { 'uninstall.log' } else { 'install.log' })
         if ((Get-Content -LiteralPath $log -Raw) -notmatch 'Compiler details') { throw 'Build log missing' }
     }
-    Write-Output 'PASS: EXE/launcher resolution, progress, separate install/removal captions, bounded logs and failure exit status'
+    Write-Output 'PASS: EXE selection, live elapsed time, compile counts, install/removal captions, logs and failure exit status'
 } finally {
     # This fresh GUID fixture is the only tree removed.
     Remove-Item -LiteralPath $fixture -Recurse -Force

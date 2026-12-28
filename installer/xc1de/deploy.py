@@ -564,21 +564,22 @@ if __name__ == "__main__":
     action.add_argument("--prepare-prompt-art-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        install = args.install.resolve(strict=True)
-        if args.prepare_prompt_art_only:
-            validate_install(install)
-            prepare_prompt_art(install, install / "app/engine")
-        elif args.uninstall:
-            if legacy_install(install):
-                restore_prior_stock(install)
-                xeno_files.cleanup(install, "recomp")
+        with xeno_files.heartbeat():
+            install = args.install.resolve(strict=True)
+            if args.prepare_prompt_art_only:
+                validate_install(install)
+                prepare_prompt_art(install, install / "app/engine")
+            elif args.uninstall:
+                if legacy_install(install):
+                    restore_prior_stock(install)
+                    xeno_files.cleanup(install, "recomp")
+                else:
+                    uninstall(install)
             else:
-                uninstall(install)
-        else:
-            if args.deploy_only:
-                deploy(install)
-            else:
-                install_loadable(install, args.update_mod_only)
-                print("Installed loadable Xeno Combat Tools. Use the normal launcher.")
+                if args.deploy_only:
+                    deploy(install)
+                else:
+                    install_loadable(install, args.update_mod_only)
+                    print("Installed loadable Xeno Combat Tools. Use the normal launcher.")
     except (OSError, ValueError, subprocess.CalledProcessError, zlib.error, configparser.Error) as error:
         parser.exit(1, f"{error}\n")

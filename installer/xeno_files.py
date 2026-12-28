@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+from contextlib import contextmanager
+import threading
 
 
 def progress(percent, message):
@@ -15,6 +17,24 @@ def progress(percent, message):
     else:
         filled = max(0, min(20, percent // 5))
         print(f'[{"=" * filled}{" " * (20 - filled)}] {percent:3}%  {message}', flush=True)
+
+
+@contextmanager
+def heartbeat(interval=1.0):
+    """Keep the installer display alive while child compilers are silent."""
+    stopped = threading.Event()
+    worker = None
+    if os.environ.get('XENO_INSTALL_PROGRESS') == '1':
+        def pulse():
+            while not stopped.wait(interval):
+                print('@xeno-heartbeat', flush=True)
+        worker = threading.Thread(target=pulse, daemon=True)
+        worker.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        if worker: worker.join()
 
 
 def monado_defaults(root, profile):

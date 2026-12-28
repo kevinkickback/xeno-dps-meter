@@ -22,9 +22,12 @@ $oldProgress = $env:XENO_INSTALL_PROGRESS
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $script:xenoPercent = 0
 $script:xenoWidth = 0
+$script:xenoMessage = ''
 function Show-Stage([int]$percent, [string]$message) {
     $script:xenoPercent = [Math]::Max($script:xenoPercent, $percent)
-    $line = Format-XenoProgress $script:xenoPercent $message
+    $script:xenoMessage = $message
+    $elapsed = '{0:00}:{1:00}' -f [Math]::Floor($watch.Elapsed.TotalMinutes), $watch.Elapsed.Seconds
+    $line = Format-XenoProgress $script:xenoPercent "[$elapsed] $message"
     if ([Console]::IsOutputRedirected) { Write-Host $line; return }
     $limit = [Math]::Max(40, [Console]::WindowWidth - 1)
     if ($line.Length -gt $limit) { $line = $line.Substring(0, $limit - 3) + '...' }
@@ -77,8 +80,20 @@ try {
     Show-Stage 5 'Checking the selected game'
     $receive = {
         $line = [string]$_
+        if ($line -eq '@xeno-heartbeat') {
+            Show-Stage $script:xenoPercent $script:xenoMessage
+            return
+        }
         $writer.WriteLine(('[{0:HH:mm:ss.fff}] {1}' -f [DateTime]::Now, $line))
         if ($line -match '^@xeno-progress ([0-9]+) (.*)$') { Show-Stage ([int]$Matches[1]) $Matches[2] }
+        elseif ($line -match '^@xeno-compile ([0-9]+) ([0-9]+)$') {
+            $done = [int]$Matches[1]; $total = [int]$Matches[2]
+            Show-Stage (60 + [int](15 * $done / [Math]::Max(1,$total))) "Compiling hooks: $done/$total objects complete"
+        }
+        elseif ($line -match '^@xeno-detail (.*)$') { Show-Stage $script:xenoPercent $Matches[1] }
+        elseif ($line -match '^Native hooks: lifting main with ([0-9]+) declared sites') {
+            Show-Stage $script:xenoPercent "Generating $($Matches[1]) game hooks"
+        }
         elseif ($line -match '^@progress setup ([0-9]+) ([0-9]+)$') {
             $base = if ($Uninstall) { 20 } else { 40 }
             Show-Stage ($base + [int](40 * [int]$Matches[1] / [Math]::Max(1, [int]$Matches[2]))) 'Preparing the game executable'

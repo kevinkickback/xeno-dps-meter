@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Build the DLL loader using XC1DE NS2 Recomp 0.0.4's own build pipeline."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -91,7 +91,12 @@ def prepare(install, zig, flags, include, stub, rsp, jobs):
         return obj
 
     with ThreadPoolExecutor(max_workers=max(1, min(jobs or 3, len(sources)))) as pool:
-        replacements = dict(zip(sources, pool.map(compile_shard, sources.values())))
+        pending = {pool.submit(compile_shard, source): name for name, source in sources.items()}
+        replacements = {}
+        print(f'@xeno-compile 0 {len(pending)}', flush=True)
+        for future in as_completed(pending):
+            replacements[pending[future]] = future.result()
+            print(f'@xeno-compile {len(replacements)} {len(pending)}', flush=True)
 
     objects = rsp.parent.resolve()
     merged = []
@@ -118,6 +123,7 @@ def prepare(install, zig, flags, include, stub, rsp, jobs):
     port_stub = work / stub.name
     port_stub.write_text(original.replace(entry, "void MonadoDpsStart();\n\n" + entry).replace(
         check, check + "\n    MonadoDpsStart();"), encoding="utf-8")
+    print('@xeno-detail Linking game executable', flush=True)
     return port_rsp, port_stub
 
 

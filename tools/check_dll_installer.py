@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import io
+from contextlib import redirect_stdout
 from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'installer/xc1de'))
@@ -22,6 +24,34 @@ def main():
     stock = deploy.stock_setup(args.install)
     native = deploy.integration(stock.decode().replace('\r\n', '\n'), (ROOT / 'installer/xc1de/legacy_native_link.txt').read_text())
     parent = ROOT / 'obj/installer-checks'; parent.mkdir(parents=True, exist_ok=True)
+    # Exercise completion counters through the actual parallel compile adapter.
+    import xeno_dps_port as port_progress
+    with tempfile.TemporaryDirectory(prefix='compile-progress-', dir=parent) as folder:
+        run = Path(folder)
+        lift = run / 'build/lift/main'; lift.mkdir(parents=True)
+        objects = run / 'objects'; (objects / 'main').mkdir(parents=True)
+        sources = {}
+        for i in range(2):
+            name = f'shard{i}'
+            source = lift / (name + '.cpp'); source.write_text('// fixture')
+            sources[name] = source
+            (objects / 'main' / (name + '.o')).write_bytes(b'stock object')
+        rsp = objects / 'objects.rsp'
+        rsp.write_text(''.join('"' + str(objects / 'main' / (name + '.o')) + '"\n' for name in sources))
+        stub = run / 'stub.cpp'
+        stub.write_text('int main(int argc, char **argv) {\n    if (const int rc = check_build_pair()) return rc;\n}')
+        def compile_fixture(command, **kwargs):
+            Path(command[command.index('-o')+1]).write_bytes(b'hooked object')
+        output = io.StringIO()
+        with patch.object(port_progress, 'check_main'), \
+             patch.object(port_progress, 'prepare_sites', return_value=(lift, sources)), \
+             patch.object(port_progress.subprocess, 'run', side_effect=compile_fixture), redirect_stdout(output):
+            result, _ = port_progress.prepare(run, 'zig', [], run, stub, rsp, 2)
+        assert '@xeno-compile 0 2\n' in output.getvalue()
+        assert '@xeno-compile 1 2\n' in output.getvalue()
+        assert '@xeno-compile 2 2\n' in output.getvalue()
+        assert '@xeno-detail Linking game executable' in output.getvalue()
+        assert len(result.read_text().splitlines()) == 2
     # A genuinely fresh install must create its own backup, then uninstall even
     # if that backup folder was subsequently removed as temporary build data.
     with tempfile.TemporaryDirectory(prefix='fresh-', dir=parent) as folder:
