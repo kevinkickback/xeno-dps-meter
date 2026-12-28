@@ -142,6 +142,20 @@ def cleanup(root, target):
                     empty_dirs(root, snapshot)
             empty_dirs(root, parent)
     else:
+        profiles = root / 'monado-data/profiles'
+        for path in list(files(root, profiles)):
+            if path.name not in ('.cheats_enabled.tsv', '.disabled.txt') or path.parent.name != 'mods':
+                continue
+            data = path.read_bytes()
+            bom = b'\xef\xbb\xbf' if data.startswith(b'\xef\xbb\xbf') else b''
+            body = data[len(bom):]
+            lines = body.splitlines(keepends=True)
+            def retain(line):
+                name = line.rstrip(b'\r\n').split(b'\t', 1)[0]
+                return name not in (b'Party DPS', b'Xeno Combat Tools') or (path.parent / name.decode('ascii')).exists()
+            kept = [line for line in lines if retain(line)]
+            if kept != lines:
+                path.write_bytes(bom + b''.join(kept))
         for folder in (root / 'xeno', root / 'monado-data/party-dps'):
             for path in list(files(root, folder)):
                 if path.parent == folder and monado_state_name(path.name):

@@ -26,13 +26,29 @@ try {
     $currentHash = Hash $game; $stockHash = Hash $original; $runtimeHash = Hash $runtime
     $currentMarker = 'loader marker'; $stockMarker = 'stock marker'
     $priorDllHash = Hash $dllLive; $priorPinExists = $true
-    $previous = [pscustomobject]@{ Profiles = @() }
+    $previous = [pscustomobject]@{ Profiles = @('Test') }
+    $packageName = 'Xeno Combat Tools'; $legacyName = 'Party DPS'; $supersededCheatHashes = @()
+    $cheat = Join-Path $projectRoot 'installer/monado-next/BB7B2F62784F5FAA.txt'
+    $activePackage = Join-Path $install 'monado-data/profiles/Test/mods/Xeno Combat Tools'
+    $archivedPackage = Join-Path $install 'monado-data/removed-mods/2026-01-01_12-00-00_123_Xeno Combat Tools'
+    foreach ($folder in $activePackage, $archivedPackage) {
+        [IO.Directory]::CreateDirectory((Join-Path $folder 'cheats')) > $null
+        Copy-Item -LiteralPath $cheat -Destination (Join-Path $folder 'cheats/BB7B2F62784F5FAA.txt')
+    }
+    $selection = Join-Path $install 'monado-data/profiles/Test/mods/.cheats_enabled.tsv'
+    [IO.File]::WriteAllText($selection, "Xeno Combat Tools`tQuick Arts`r`nOther Mod`tKeep`r`n")
     $BuildOnly = $false
     $fileManager = Join-Path $projectRoot 'installer/xeno_files.py'
     $tokens = $null; $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile(
         (Join-Path $projectRoot 'installer/monado-next/Install Monado Combat Tools.ps1'), [ref]$tokens, [ref]$errors)
     if ($errors) { throw $errors }
+    foreach ($name in 'Read-Cheat', 'Test-CurrentCheat', 'Test-PreviousCheat', 'Remove-OwnedCombatPackage') {
+        $definition = $ast.Find({ param($node)
+            $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+        }, $true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
     $branch = $ast.Find({ param($node)
         $node -is [Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text -ceq '$Uninstall'
     }, $true)
@@ -50,6 +66,10 @@ try {
     foreach ($path in $dllLive, $pinLive, (Join-Path $install 'xeno'), (Join-Path $install 'xeno.ini')) {
         if (Test-Path -LiteralPath $path) { throw "Owned files remain: $path" }
     }
+    if ((Test-Path -LiteralPath $activePackage) -or (Test-Path -LiteralPath $archivedPackage)) {
+        throw 'Active/archived combat package remained'
+    }
+    if ([IO.File]::ReadAllText($selection) -cne "Other Mod`tKeep`r`n") { throw 'Foreign selection changed' }
     'PASS: Monado stock restoration precedes cleanup; failures retain backup/DLL; success removes settings and installer state'
 } finally {
     if (![IO.Path]::GetFullPath($install).StartsWith([IO.Path]::GetFullPath($fixtureParent) + '\')) {

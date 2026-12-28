@@ -152,6 +152,26 @@ function Invoke-RollbackStep([string]$label, [scriptblock]$action, [Collections.
     catch { $failures.Add(("{0}: {1}" -f $label, $_.Exception.Message)) }
 }
 
+function Remove-OwnedCombatPackage([string]$folder) {
+    if (!(Test-Path -LiteralPath $folder -PathType Container)) { return }
+    $resolved = [IO.Path]::GetFullPath($folder)
+    if (!$resolved.StartsWith([IO.Path]::GetFullPath((Join-Path $install 'monado-data')) + '\') -or
+        ((Get-Item -LiteralPath $folder).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The package path is redirected or outside Monado data; it was not removed.'
+    }
+    $children = @(Get-ChildItem -LiteralPath $folder -Force)
+    if ($children.Count -ne 1 -or $children[0].Name -ne 'cheats' -or !$children[0].PSIsContainer -or
+        ($children[0].Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    $files = @(Get-ChildItem -LiteralPath $children[0].FullName -Force)
+    if ($files.Count -ne 1 -or $files[0].Name -ne 'BB7B2F62784F5FAA.txt' -or $files[0].PSIsContainer -or
+        ($files[0].Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    $path = $files[0].FullName
+    if (!(Test-CurrentCheat $path) -and !(Test-PreviousCheat $path) -and (Hash $path) -notin $supersededCheatHashes) { return }
+    Remove-Item -LiteralPath $path
+    [IO.Directory]::Delete($children[0].FullName)
+    [IO.Directory]::Delete($resolved)
+}
+
 $lock = [Threading.Mutex]::new($false, 'Local\MonadoNextPartyDpsInstaller')
 $ownsLock = $false
 try {
@@ -230,15 +250,17 @@ try {
         foreach ($installedProfile in @($previous.Profiles)) {
             foreach ($name in $packageName, $legacyName) {
                 $mod = Join-Path $install "monado-data/profiles/$installedProfile/mods/$name"
-                $installedCheat = Join-Path $mod 'cheats/BB7B2F62784F5FAA.txt'
-                if (Test-Path -LiteralPath $installedCheat -PathType Leaf) {
-                    $files = @(Get-ChildItem -LiteralPath $mod -File -Force -Recurse)
-                    if ($files.Count -eq 1 -and ((Test-CurrentCheat $installedCheat) -or (Test-PreviousCheat $installedCheat) -or (Hash $installedCheat) -in $supersededCheatHashes)) {
-                        & $python -X utf8 (Join-Path $package 'tools/local_data.py') $install remove-mod $installedProfile $name
-                        if ($LASTEXITCODE) { throw 'The original EXE is restored, but the registered mod could not be retired.' }
-                    }
+                Remove-OwnedCombatPackage $mod
+            }
+        }
+        $retired = Join-Path $install 'monado-data/removed-mods'
+        if (Test-Path -LiteralPath $retired -PathType Container) {
+            foreach ($folder in Get-ChildItem -LiteralPath $retired -Directory) {
+                if ($folder.Name -match '^[0-9][0-9_.-]+_(?:Party DPS|Xeno Combat Tools)$') {
+                    Remove-OwnedCombatPackage $folder.FullName
                 }
             }
+            if (@(Get-ChildItem -LiteralPath $retired -Force).Count -eq 0) { [IO.Directory]::Delete($retired) }
         }
         if ((Hash $runtime) -ne $runtimeHash) { throw 'The runtime DLL changed outside this installer during the operation.' }
         & $python -B $fileManager --install $install --target monado --action cleanup
