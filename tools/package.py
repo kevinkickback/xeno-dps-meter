@@ -26,65 +26,69 @@ SUPPORT = ('xeno_dll.py', 'xeno_hook_build.py', 'xeno_hook_sites.def', 'xeno_hoo
            'xeno_dps_signatures.py', 'xeno_mod_api.h', 'xeno_loader.cpp', 'xeno_hook_contract.h')
 README = """# Xeno Combat Tools {version}
 
-Quick Arts, a party DPS meter, and companion combo Art cooldowns for
-**Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4**, Windows x64.
-Requires a completed Switch 2 Edition 2.0.0 game setup.
+For **Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4** on Windows x64,
+with a completed Switch 2 Edition 2.0.0 game setup.
 
-## Install or update
+## Install
 
-1. Close the game. Extract the **entire ZIP** into its own folder.
+1. Close the game and extract the **entire ZIP** into its own folder.
+   Keep `installer/` beside the two CMD files.
 2. Run **Install Xeno Combat Tools.cmd** and choose your recomp.
-3. Select the actual game executable: **xcde.exe** for Monado Next (normally
-   inside **Game files**), or **xc1de_boot.exe** for recomp. If requested,
-   select Monado's original launcher folder containing VERSION and tools.
-4. Wait for completion, then use your usual launcher.
+3. Select the **game executable**:
+   - Monado Next: **xcde.exe**, normally inside **Game files**.
+   - Recomp: **xc1de_boot.exe**.
+   If asked, select Monado's original launcher folder containing VERSION and tools.
+4. Wait for completion, then start the game with your usual launcher.
 
-Both DLLs are prebuilt. First installation still builds the game-side loader;
-compatible updates replace only the mod DLL. Keep the original recomp tools
-and build folders: the installer uses their bundled Python and compiler.
-**No separate Python or compiler installation is required.**
+The first install can take a few minutes. Keep the original recomp tools
+and build folders; **no separate Python or compiler installation is required**.
 
-## Controls and settings
+## Upgrade
+
+Close the game, extract the new ZIP into a fresh folder, and run its
+**Install Xeno Combat Tools.cmd** against the same game executable.
+You do not need to uninstall first. Existing mod settings are preserved.
+
+## Uninstall
+
+Close the game and run **Uninstall Xeno Combat Tools.cmd**.
+Choose the same game executable. Saves and other mods are preserved.
+
+## Shortcuts
 
 | Action | Keyboard | Controller |
 |---|---|---|
 | Toggle Quick Arts | F2 | Hold Select / View / Minus, then click R3 |
 | Show/hide meter | Shift + F2 | Tap L3 + R3 |
-| Unlock/lock meter movement | Ctrl + F2 | Hold L3 + R3; B / Cancel locks |
+| Unlock meter movement | Ctrl + F2 | Hold L3 + R3 |
+| Move unlocked meter | Arrow keys | D-pad |
+| Lock meter position | Ctrl + F2 | B / Cancel |
 
-Hold **LT + RT / ZL + ZR / L2 + R2** for center/Talent Art options.
-While held, use Up/Down to select and Confirm to activate.
+Hold **LT + RT / ZL + ZR / L2 + R2** to access Talent Arts and other center
+actions. While held, use Up/Down to select and Confirm to activate.
+Release both triggers to resume Quick Arts.
 
-Monado Next: **F1 > Cheats > Xeno Combat Tools** controls each feature.
-Recomp: edit **xeno.ini** beside the game executable; set these to 1 or 0:
+## Feature settings
+
+**Monado Next:** **F1 > Cheats > Xeno Combat Tools** enables or disables
+each feature. Quick Arts shortcuts work while its F1 switch is enabled.
+
+**Recomp:** Edit **xeno.ini** beside the game executable. Use `1` to enable
+or `0` to disable; changes are picked up during play:
 
 ```ini
 [Overlay]
 DpsMeter=1
 ComboArtsCooldowns=1
+
 [Controls]
 QuickArts=1
 ```
 
-## Remove or troubleshoot
+## Installation problems
 
-Close the game and run **Uninstall Xeno Combat Tools.cmd**. Select the same
-executable. Removal preserves saves and other mods.
-
-Keep the whole installer folder with the CMDs; do not copy just a DLL into
-a fresh game. Details: %LOCALAPPDATA%/Xeno Combat Tools/install.log or
-uninstall.log. The first loader build can take a few minutes; elapsed time
-continues updating. Unknown changes stop the installer for safe recovery.
-
-[Full guide](https://github.com/kevinkickback/xeno-dps-meter/blob/v{version}/docs/installation.md)
-
-## License and source
-
-GPL-3.0-or-later. License and third-party notices are in installer/licenses/.
-[Corresponding source](https://github.com/kevinkickback/xeno-dps-meter/archive/refs/tags/v{version}.zip)
-is also available through the same GitHub release's Source code downloads.
-Only mod DLLs and minimal loader/installer support are included here;
-no game executable, lifted game code or game assets are distributed.
+Check **%LOCALAPPDATA%/Xeno Combat Tools/install.log** or **uninstall.log**.
+Keep the complete extracted package and the game's original setup tools.
 """
 
 
@@ -98,6 +102,11 @@ def main():
         parser.error('--version must use MAJOR.MINOR.PATCH')
     destination = args.output or ROOT / 'dist' / f'Xeno-Combat-Tools-{args.version}.zip'
     contents = {'README.md': README.format(version=args.version).encode('utf-8')}
+    contents['installer/licenses/SOURCE.txt'] = (
+        'Xeno Combat Tools is licensed GPL-3.0-or-later. See LICENSE and the third-party notices in this folder.\n'
+        'Corresponding source: https://github.com/kevinkickback/xeno-dps-meter/archive/refs/tags/v'
+        + args.version + '.zip\nAlso available in the same GitHub release under Source code.\n'
+    ).encode('utf-8')
     def add(name, path):
         if path.resolve(strict=True) != path or not path.is_file():
             raise ValueError(f'Release input must be a regular file: {path}')
