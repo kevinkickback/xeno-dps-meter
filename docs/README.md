@@ -61,6 +61,8 @@ On Monado Next, also enable **Quick Arts** under **F1 → Cheats**. XC1DE enable
 
 Assignments follow the equipped palette's visual order, skipping the central Talent Art. Both diamonds show their button prompts during regular combat. Prompts follow the controller mappings read from `controls.ini` at launch; D-pad prompts use text, and face prompts use local artwork when available.
 
+Timing circles temporarily release all shortcut buttons and hide prompts. A live, visible native B interaction prompt releases only B (Switch B / Xbox A); the other seven shortcuts remain available, including D-pad Down. The B shortcut glyph hides while reserved. Nearby allies and help-message timers alone do not reserve B. A button held across a prompt ending must be released before it can activate an Art.
+
 A press selects its slot and submits one confirm through XC1's existing palette processing. Holding a button does not repeat it. Empty and system-command slots are ignored. D-pad diagonals and simultaneous shortcut buttons are ignored; release them before trying again.
 
 **ZL or ZR** takes priority and passes fresh button presses through to the game, retaining the game's modified controls. Target cycling with **L/R** stays native. Access to the central command through native modified controls still needs gameplay verification; disable direct mode if it blocks an action. Already captured shortcut buttons stay suppressed until released, including after leaving combat. A button held while entering the palette or releasing a modifier must be released and pressed again to use an Art.

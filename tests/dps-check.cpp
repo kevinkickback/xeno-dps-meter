@@ -1,5 +1,8 @@
 #include "../src/xeno_dps.cpp"
 #include <cassert>
+#ifdef NDEBUG
+#error "Control tests require -UNDEBUG."
+#endif
 
 template<typename T> void Put(uint64_t address, T value) {
     *reinterpret_cast<T*>(address) = value;
@@ -142,6 +145,27 @@ int main() {
         assert(direct.Update(chord, 2, palette, 101, true) == 0 && direct.request == -1);
         const auto remaining = chord & (chord - 1);
         assert(direct.Update(remaining, 3, palette, 102, true) == 0 && direct.request == -1);
+    }
+
+    {
+        ArtShortcutInput direct;
+        direct.Update(0, 1, palette, 100, true);
+        assert(direct.Update(PadB, 2, palette, 110, true) == 0 && direct.request == 7);
+        assert(direct.Update(PadB, 3, palette, 120, true, false, true) == PadB);
+        assert(direct.request == -1 && direct.armed);
+        assert(direct.Update(PadB | y, 4, palette, 130, true, false, true) == PadB && direct.request == 5);
+        direct.request = -1;
+        direct.Update(PadB, 5, palette, 140, true, false, true);
+        direct.Update(PadB, 6, palette, 150, true);
+        assert(direct.request == -1); // No cast from B held across prompt closure.
+        direct.Update(0, 7, palette, 160, true);
+        direct.Update(PadDown, 8, palette, 170, true, false, true);
+        assert(direct.request == 2); // Direct D-pad Down is not the B shortcut.
+        direct.Update(0, 9, palette, 180, true);
+        direct.Update(PadB, 10, palette, 190, true);
+        assert(direct.request == 7);
+        assert(direct.Update(PadB | y | PadDown, 11, palette, 200, true, true) == (PadB | y | PadDown));
+        assert(direct.request == -1 && !direct.armed && !direct.suppressed);
     }
 
     const auto promptFile = std::filesystem::temp_directory_path() /
@@ -383,6 +407,53 @@ int main() {
     assert(ReadHudState(true) == HudState::Gameplay);
 
     {
+        Ctx prompt{}; prompt.x[0] = base + 0x17000;
+        MonadoDpsQte(&prompt, true);
+        assert((NativeTimingCircle() || NativeAllyInteraction()));
+        Ctx other{}; other.x[0] = base + 0x18000;
+        MonadoDpsQte(&other, false);
+        assert((NativeTimingCircle() || NativeAllyInteraction())); // An old object's teardown cannot release another active QTE.
+        Ctx view{}; view.x[0] = prompt.x[0] + 0x48; view.x[1] = 0;
+        MonadoDpsQteView(&view);
+        assert(!(NativeTimingCircle() || NativeAllyInteraction())); // Normal completion goes through the native visibility setter.
+        const auto actionView = base + 0x18000;
+        Put<uint64_t>(prompt.x[0] + 0x150, actionView);
+        Put<uint64_t>(prompt.x[0] + 0xc0, base + 0x19000);
+        Put<uint64_t>(actionView + 8, base + 0x1a000);
+        MonadoDpsActionPrompt(&prompt, true);
+        assert(!NativeAllyInteraction()); // Publishing an owner is insufficient.
+        Put<uint32_t>(prompt.x[0] + 0x164, 1);
+        Put<uint32_t>(prompt.x[0] + 0x158, 5);
+        Put<uint32_t>(actionView + 0x10, 2);
+        Put<uint32_t>(actionView + 0x20, 3);
+        Put<uint32_t>(actionView + 0x38, 4);
+        assert(!NativeAllyInteraction()); // Visible left/right prompts are not B.
+        Put<uint32_t>(prompt.x[0] + 0x158, 2);
+        for (uint32_t command = 1; command <= 10; ++command) {
+            Put<uint32_t>(prompt.x[0] + 0x170, command);
+            Put<uint32_t>(actionView + 0x50, command);
+            assert(NativeAllyInteraction()); // The native input owner and visible B slot agree.
+        }
+        Put<uint32_t>(actionView + 0x10, 0);
+        assert(!NativeAllyInteraction()); // Hidden HUD cannot reserve B even with a lingering command.
+        Put<uint32_t>(actionView + 0x10, 2);
+        Put<uint32_t>(actionView + 0x50, 0);
+        assert(!NativeAllyInteraction()); // No actual B prompt, even beside a target.
+        Put<uint32_t>(actionView + 0x50, 10);
+        Put<uint32_t>(prompt.x[0] + 0x164, 0);
+        assert(!NativeAllyInteraction()); // Owner cleared before animation finishes.
+        Put<uint32_t>(prompt.x[0] + 0x164, 1);
+        Put<uint64_t>(prompt.x[0] + 0xc0, 0);
+        assert(!NativeAllyInteraction()); // A target/callback must still own the action.
+        Put<uint64_t>(prompt.x[0] + 0xc0, base + 0x19000);
+        MonadoDpsActionPrompt(&other, false);
+        assert(NativeAllyInteraction()); // An old owner's teardown cannot clear the new prompt.
+        MonadoDpsActionPrompt(&prompt, false);
+        assert(!NativeAllyInteraction());
+        assert(!(NativeTimingCircle() || NativeAllyInteraction()));
+    }
+
+    {
         constexpr uint32_t order[]{7, 5, 3, 1, 0, 2, 4, 6, 8};
         for (size_t slot = 0; slot < std::size(order); ++slot)
             Put(NativeArtOrder + slot * sizeof(uint32_t), order[slot]);
@@ -552,6 +623,43 @@ int main() {
             Put<uint64_t>(base + 0x16108, a);
             MonadoDpsController(&controllerSample);
             assert(MonadoDpsArtShortcut(&battlePalette) == (id == 16 ? 8 : -1));
+        }
+        {
+            Ctx prompt{}; prompt.x[0] = base + 0x17000;
+            const auto view = base + 0x18000;
+            Put<uint64_t>(prompt.x[0] + 0x150, view);
+            Put<uint64_t>(prompt.x[0] + 0xc0, base + 0x19000);
+            Put<uint32_t>(prompt.x[0] + 0x164, 1);
+            Put<uint32_t>(prompt.x[0] + 0x158, 2);
+            Put<uint32_t>(prompt.x[0] + 0x170, 3);
+            Put<uint64_t>(view + 8, base + 0x1a000);
+            Put<uint32_t>(view + 0x10, 2);
+            Put<uint32_t>(view + 0x50, 3);
+            MonadoDpsActionPrompt(&prompt, true);
+            const auto queue = [&](int slot) {
+                artInputs[0].request = slot;
+                artInputs[0].requestPalette = ui;
+                artInputs[0].requestedAt = GetTickCount64();
+                return MonadoDpsArtShortcut(&battlePalette);
+            };
+            Put<uint32_t>(NativeArtOrder + 2 * 4, 3);
+            Put<uint16_t>(ui + 0xc8 + 3 * 0x10, 16);
+            assert(queue(7) == -1 && queue(2) == 2 && queue(8) == 8);
+            artInputs[0] = {};
+            Put<uint64_t>(base + 0x16108, 0); MonadoDpsController(&controllerSample);
+            Put<uint64_t>(base + 0x16108, PadB); MonadoDpsController(&controllerSample);
+            assert(Guest<uint64_t>(base + 0x16108) == PadB && artInputs[0].request == -1);
+            assert(ArtHintBank(GetTickCount64()) == ArtBankDirections);
+            Put<uint32_t>(view + 0x10, 0);
+            Put<uint64_t>(base + 0x16108, 0); MonadoDpsController(&controllerSample);
+            Put<uint64_t>(base + 0x16108, PadB); MonadoDpsController(&controllerSample);
+            assert(Guest<uint64_t>(base + 0x16108) == 0 && artInputs[0].request == 7);
+            MonadoDpsQte(&prompt, true);
+            assert(queue(8) == -1 && !ArtHintBank(GetTickCount64()));
+            Put<uint64_t>(base + 0x16108, PadB | y); MonadoDpsController(&controllerSample);
+            assert(Guest<uint64_t>(base + 0x16108) == (PadB | y) && !artInputs[0].armed);
+            MonadoDpsQte(&prompt, false);
+            MonadoDpsActionPrompt(&prompt, false);
         }
         TakeControllerInput(false, false, GetTickCount64());
         assert(!artPalette && !artInputs[0].previousPalette && artInputs[0].request == -1);

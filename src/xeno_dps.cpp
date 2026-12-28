@@ -110,6 +110,7 @@ constexpr unsigned QuickArtsFeature = 4;
 constexpr unsigned PanelFeatures = DamageFeature | CooldownFeature;
 constexpr std::string_view QuickArtsToggle = "Xeno Combat Tools\tQuick Arts";
 bool iniQuickArts = false;
+std::atomic<uint64_t> nativeQteOwner{0}, nativeActionPrompt{0};
 bool directArtsRequested = false;
 std::filesystem::path profileMods;
 std::atomic<unsigned> features{0};
@@ -251,14 +252,26 @@ struct ArtShortcutInput {
     bool armed = false;
 
     uint64_t Update(uint64_t buttons, uint64_t sampleNumber, uint64_t palette, ULONGLONG now,
-                    bool direct = false) {
+                    bool direct = false, bool timingCircle = false, bool allyB = false) {
+        if (timingCircle) {
+            *this = {};
+            previous = buttons;
+            sample = sampleNumber;
+            sampledAt = now;
+            return buttons;
+        }
         if (sampleNumber != sample || buttons != previous) replay = 0;
         sample = sampleNumber;
         sampledAt = now;
         suppressed &= buttons;
+        if (allyB) {
+            suppressed &= ~PadB;
+            if (request == 7 || (!direct && request == 2)) request = -1;
+        }
         const auto pressed = buttons & ~previous;
         previous = buttons;
         if (direct) {
+            const auto shortcutMask = (ArtFaceMask | PadDirections) & ~(allyB ? PadB : 0);
             heldDirection = replay = 0;
             armed = palette && !(buttons & (ArtTriggers | PadSticks));
             if (palette != previousPalette || !armed) request = -1;
@@ -266,13 +279,13 @@ struct ArtShortcutInput {
             // be released before it can become an Art shortcut.
             const bool entered = palette != previousPalette;
             previousPalette = palette;
-            const auto candidates = (entered ? 0 : pressed) & ~suppressed & (ArtFaceMask | PadDirections);
+            const auto candidates = (entered ? 0 : pressed) & ~suppressed & shortcutMask;
             if (armed) {
-                suppressed |= buttons & (ArtFaceMask | PadDirections);
+                suppressed |= buttons & shortcutMask;
                 // Reject chords and D-pad diagonals instead of choosing an Art
                 // by iteration order. One press produces one native confirm.
                 if (candidates && !(candidates & (candidates - 1)) &&
-                    (buttons & (ArtFaceMask | PadDirections)) == candidates) {
+                    (buttons & shortcutMask) == candidates) {
                     const auto dpad = std::find(ArtDirectionButtons.begin(), ArtDirectionButtons.end(), candidates);
                     const auto face = std::find(ArtFaceButtons.begin(), ArtFaceButtons.end(), candidates);
                     if (dpad != ArtDirectionButtons.end() || face != ArtFaceButtons.end()) {
@@ -309,7 +322,7 @@ struct ArtShortcutInput {
             armed = now - pressedAt >= ArtHoldMs;
         }
         if (armed) {
-            const auto face = pressed & ArtFaceMask;
+            const auto face = pressed & ArtFaceMask & ~(allyB ? PadB : 0);
             suppressed |= face;
             const auto button = std::find(ArtFaceButtons.begin(), ArtFaceButtons.end(), face);
             if (button != ArtFaceButtons.end()) {
@@ -682,6 +695,25 @@ bool OrdinaryArtPalette(uint64_t palette) {
         return false;
     const auto view = Guest<uint64_t>(Guest<uint64_t>(palette + 0x28) + 8);
     return Guest<uint64_t>(view + 0xfe8) != 0 && Guest<uint32_t>(palette + 0x1c8) < 9;
+}
+
+bool NativeTimingCircle() {
+    return nativeQteOwner.load(std::memory_order_relaxed) != 0;
+}
+
+bool NativeAllyInteraction() {
+    // Action controller 33CF00 publishes the actual three context prompts.
+    // Down/B is bit 1 of +158, with its command at +170 (33D410).
+    // The help/notification timer at 24F470 is deliberately not consulted.
+    const auto action = nativeActionPrompt.load(std::memory_order_relaxed);
+    if (!action || !(Guest<uint32_t>(action + 0x164) & 1) ||
+        !(Guest<uint32_t>(action + 0x158) & 2) || !Guest<uint64_t>(action + 0xc0)) return false;
+    const auto view = Guest<uint64_t>(action + 0x150);
+    const auto command = Guest<uint32_t>(action + 0x170);
+    // 248850 fills Down_mc at view+50; 249210/249270 clear visibility bit 1.
+    // Require the input owner and visible HUD to agree, not a nearby actor.
+    return view && Guest<uint64_t>(view + 8) && (Guest<uint32_t>(view + 0x10) & 2) &&
+        command >= 1 && command <= 10 && Guest<uint32_t>(view + 0x50) == command;
 }
 
 bool ArtCombatActive() {
@@ -1564,7 +1596,7 @@ uint64_t ArtHintBank(ULONGLONG now) {
         }
     }
     ReleaseSRWLockShared(&controllerLock);
-    return bank;
+    return NativeTimingCircle() ? 0 : bank;
 }
 
 bool PaintArtGlyph(HWND hint, const RECT& position, const ArtGlyph& glyph) {
@@ -1608,7 +1640,8 @@ void UpdateArtHints(std::array<HWND, 4>& hints, HWND owner, HINSTANCE instance, 
     for (size_t i = 0; i < hints.size(); ++i) {
         auto& hint = hints[i];
         const auto& glyph = glyphs[i];
-        if (!show || (!glyph.side && settings.labels[i].empty())) {
+        if (!show || (i == 2 && (!directArtsRequested || bank == PadRight) && NativeAllyInteraction()) ||
+            (!glyph.side && settings.labels[i].empty())) {
             if (IsWindowVisible(hint)) ShowWindow(hint, SW_HIDE);
             continue;
         }
@@ -1915,6 +1948,33 @@ void MonadoDpsCompanionCooldowns(Ctx* context) {
     }
 }
 
+void MonadoDpsQte(Ctx* context, bool active) {
+    const auto owner = context->x[0];
+    if (active) nativeQteOwner.store(owner, std::memory_order_relaxed);
+    else {
+        auto expected = owner;
+        nativeQteOwner.compare_exchange_strong(expected, 0, std::memory_order_relaxed);
+    }
+}
+
+void MonadoDpsActionPrompt(Ctx* context, bool active) {
+    const auto owner = context->x[0];
+    if (active) nativeActionPrompt.store(owner, std::memory_order_relaxed);
+    else {
+        auto expected = owner;
+        nativeActionPrompt.compare_exchange_strong(expected, 0, std::memory_order_relaxed);
+    }
+}
+
+void MonadoDpsQteView(Ctx* context) {
+    // The unique timing-circle view is embedded at model + 0x48. Observe its
+    // real visibility setter too: successful and missed circles can finish
+    // through the update state without calling the explicit hide routine.
+    Ctx model = *context;
+    model.x[0] -= 0x48;
+    MonadoDpsQte(&model, context->x[1] != 0);
+}
+
 void MonadoDpsController(Ctx* context) {
     const auto state = context->x[31];
     // GetNpadState has returned into the caller's stack buffer. All five styles
@@ -1923,11 +1983,14 @@ void MonadoDpsController(Ctx* context) {
     if (id > 7 && id != 0x20) return;
     if (!(Guest<uint32_t>(state + 0x20) & 1)) return;
     const auto buttons = Guest<uint64_t>(state + 8);
+    const bool timingCircle = NativeTimingCircle();
+    const bool allyB = !timingCircle && NativeAllyInteraction();
     auto filtered = buttons;
     AcquireSRWLockExclusive(&controllerLock);
     const auto active = features.load(std::memory_order_relaxed);
     const bool inField = controllerAllowed.load(std::memory_order_relaxed);
-    if (inField && (active & PanelFeatures)) {
+    if (timingCircle || allyB) { controller = {}; controllerId = NoController; }
+    if (!timingCircle && !allyB && inField && (active & PanelFeatures)) {
         if (controllerId == NoController && (buttons & PadSticks) == PadSticks) controllerId = id;
         if (controllerId == id) {
             lastControllerSample = GetTickCount64();
@@ -1940,7 +2003,7 @@ void MonadoDpsController(Ctx* context) {
     const bool allowed = (active & QuickArtsFeature) && inField &&
         now - artPaletteSampledAt < ArtSampleTimeout && !controller.moving && !controller.chord;
     // Finish suppressing captured buttons until release, even after toggling off.
-    filtered = input.Update(filtered, Guest<uint64_t>(state), allowed ? artPalette : 0, now, directArtsRequested);
+    filtered = input.Update(filtered, Guest<uint64_t>(state), allowed ? artPalette : 0, now, directArtsRequested, timingCircle, allyB);
     ReleaseSRWLockExclusive(&controllerLock);
     if (filtered != buttons)
         WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(state + 8), &filtered, sizeof(filtered), nullptr);
@@ -2036,13 +2099,14 @@ int MonadoDpsArtShortcut(Ctx* context) {
     const auto palette = context->x[0];
     const auto now = GetTickCount64();
     const bool allowed = controllerAllowed.load(std::memory_order_relaxed) &&
-        OrdinaryArtPalette(palette) && ArtCombatActive();
+        OrdinaryArtPalette(palette) && ArtCombatActive() && !NativeTimingCircle();
     int slot = -1;
     AcquireSRWLockExclusive(&controllerLock);
     artPalette = allowed ? palette : 0;
     artPaletteSampledAt = now;
     for (auto& input : artInputs) {
-        if (slot < 0 && allowed && input.requestPalette == palette && now - input.requestedAt < ArtSampleTimeout)
+        if (slot < 0 && allowed && input.requestPalette == palette && now - input.requestedAt < ArtSampleTimeout &&
+            !(NativeAllyInteraction() && (input.request == 7 || (!directArtsRequested && input.request == 2))))
             slot = input.request;
         input.request = -1;
     }

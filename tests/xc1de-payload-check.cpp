@@ -1,6 +1,9 @@
 #define XENO_DPS_XC1DE
 #include "../src/xeno_dps.cpp"
 #include <cassert>
+#ifdef NDEBUG
+#error "Control tests require -UNDEBUG."
+#endif
 
 int main() {
     constexpr uint64_t base = 0x7210000000ULL;

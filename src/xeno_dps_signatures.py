@@ -41,7 +41,33 @@ ART_LAYOUT_EDITS = {
         "  if (c->x[19] == 0) goto L_71007a5d6c;"
     ),
 }
+CONTEXT_INPUT_EDITS = {}
+for address, call in (
+    (0x2e8620, 'MonadoDpsQte(c, true);'),
+    (0x2e8820, 'MonadoDpsQte(c, false);'),
+    (0x2e8550, 'MonadoDpsQte(c, false);'),
+    (0x2e8e60, 'MonadoDpsQte(c, false);'),
+    (0x33cf00, 'MonadoDpsActionPrompt(c, true);'),
+    (0x33c7f0, 'MonadoDpsActionPrompt(c, false);'),
+    (0x20f2e0, 'MonadoDpsQteView(c);'),
+):
+    entry = f'void f_{0x7100000000 + address:x}(Ctx *__restrict c) {{'
+    CONTEXT_INPUT_EDITS[entry] = entry + '\n  ' + call
 GUEST_SIGNATURES = {
+    # Timing-circle lifecycle and visible native contextual B prompt.
+    0x33cf00: '7f2303d5ff0301d1fd7b01a9f51300f9f44f03a9fd430091086040f9291040f9',
+    0x33c7f0: '7f2303d5ffc300d1fd7b01a9f31300f9fd43009108450090f30300aa08d142f9',
+    0x33d410: '080c40f9c80200b4095941b93f090072600200542a0040b95f0d0871e00100545f090871000100545f05087181010054690100360971453920008052e9010037',
+    0x33d218: '686641b97f5a01b97f6201b9fd7b41a908791f127fb600f97f7201b97f2200f9',
+    0x33d04c: '60aa40f9812200917f6201b908010032686601b9fc2dfc97',
+    0x248868: '220c40b9231440b9f40301aa21008052f30300aa49000094820a40b9831640b9f503002a16000012e00313aae1031faa42000094820e422948008052',
+    0x249250: '681240b908791e12681200b9',
+    0x2492b0: '681240b908791e12681200b9',
+    0x20f2e0: '000040f9080040f9021140f940001fd6',
+    0x2e8620: '7f2303d5e80f1dfcfd7b01a9f44f02a9fd430091080040f90840201ef30301aa',
+    0x2e8820: '7f2303d5fd7bbea9f30b00f9fd030091097040f908600391f30300aa3f0108eb',
+    0x2e8550: '7f2303d5fd7bbea9f30b00f9fd030091097040f908600391f30300aa3f0108eb',
+    0x2e8e60: '7f2303d5fd7bbea9f30b00f9fd030091884700f0f30300aa087942f908410091',
     # Ordinary Art clip constructor, loop parameters and native position setter.
     0x1fcb88: 'b44c00b094820991f5031faa1f2003d51f2003d51f2003d5f70f40f981825ef8e0c30291e2031f2af302158b76220391',
     0x1fcc28: 'e80b40f9e11340f9e70300aa7ff200f9e00316aae20318aae30319aae4031aaae5031b2ae6031caae80300f9a3070094b582049194c2009176f200f9bf8228f1c1f9ff54',
