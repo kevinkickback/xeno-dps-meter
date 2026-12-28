@@ -189,6 +189,14 @@ int main() {
 
     const auto promptFile = std::filesystem::temp_directory_path() /
         ("xeno-art-prompts-" + std::to_string(GetCurrentProcessId()) + ".ini");
+    const auto nativePromptFile = std::filesystem::temp_directory_path() /
+        ("xeno-native-prompts-" + std::to_string(GetCurrentProcessId()) + ".ini");
+    std::ofstream(promptFile) << "[pad]\nlabel_abxy=0\n";
+    std::ofstream(nativePromptFile) << "[prompts]\nstyle=xbox\n";
+    assert(LoadArtHintSettings(promptFile.c_str(), false, nativePromptFile.c_str()).style == ArtPromptStyle::Xbox);
+    assert((LoadArtHintSettings(promptFile.c_str(), false, nativePromptFile.c_str()).labels ==
+        std::array<std::wstring,4>{L"X",L"Y",L"A",L"B"}));
+    std::filesystem::remove(nativePromptFile);
     std::ofstream(promptFile) << "[prompts]\nstyle=xbox\n";
     assert((LoadArtHintSettings(promptFile.c_str()).labels == std::array<std::wstring, 4>{L"X", L"Y", L"A", L"B"}));
     assert((LoadArtHintSettings(promptFile.c_str(), true).labels == std::array<std::wstring, 4>{L"←", L"↑", L"↓", L"→"}));
@@ -211,8 +219,8 @@ int main() {
         assert((l.top + l.bottom) / 2 == 1136 && wide.left - r.left == 440);
     }
 
-    constexpr POINT leftDiamond[]{{832, 1136}, {928, 1040}, {928, 1232}, {1024, 1136}};
-    constexpr POINT rightDiamond[]{{1536, 1136}, {1632, 1040}, {1632, 1232}, {1728, 1136}};
+    constexpr POINT leftDiamond[]{{832, 1168}, {928, 1072}, {928, 1264}, {1024, 1168}};
+    constexpr POINT rightDiamond[]{{1536, 1168}, {1632, 1072}, {1632, 1264}, {1728, 1168}};
     for (int i = 0; i < 4; ++i) {
         const auto l = ArtBadgeRect({0, 0, 2560, 1440}, PadLeft, i, true, true);
         const auto r = ArtBadgeRect({0, 0, 2560, 1440}, PadRight, i, true, true);
@@ -703,6 +711,44 @@ int main() {
             Put<uint32_t>(ui + 0x54, 1);
             Put<uint32_t>(ui + 0x1cc, 0);
             Put<uint32_t>(ui + 0x1c4, 1);
+            for (const uint32_t modifierFlags : {5U, 0x41U}) {
+                artInputs[0] = {};
+                Put<uint32_t>(ui + 0x54, modifierFlags);
+                MonadoDpsArtShortcut(&battlePalette);
+                artPaletteSampledAt = GetTickCount64() - 5000;
+                const auto trigger = modifierFlags == 5 ? zl : zr;
+                Put<uint64_t>(base + 0x16108, trigger); MonadoDpsController(&controllerSample);
+                Ctx modifier{}; modifier.x[0] = ui; modifier.x[1] = 1;
+                MonadoDpsDirectModifier(&modifier);
+                assert(modifier.x[1] == 1); // Single-trigger stock camera/party remains native.
+                Put<uint64_t>(base + 0x16108, ArtTriggers); MonadoDpsController(&controllerSample);
+                assert(Guest<uint64_t>(base + 0x16108) == 0 && artInputs[0].request == 9);
+                assert(artInputs[0].centerBypass); // Live routing ignores lock and stale render age.
+                modifier.x[1] = 1; MonadoDpsDirectModifier(&modifier);
+                assert(modifier.x[1] == 0); // Chord owns both native modifier setters.
+                if (modifierFlags == 5) {
+                    artInputs[0].requestedAt -= 300; // Focus-only navigation survives camera close animation.
+                    assert(MonadoDpsArtShortcut(&battlePalette) == -1 && artInputs[0].request == 9);
+                    Put<uint32_t>(ui + 0x54, 1); // Native camera setter unlocks before focus executes.
+                }
+                assert(MonadoDpsArtShortcut(&battlePalette) == 9 && artInputs[0].request == -1);
+                Put<uint64_t>(base + 0x16108, trigger | PadUp); MonadoDpsController(&controllerSample);
+                assert(Guest<uint64_t>(base + 0x16108) == PadUp);
+                modifier.x[1] = 1; MonadoDpsDirectModifier(&modifier);
+                assert(modifier.x[1] == 0); // Staggered release cannot reopen a stock modifier menu.
+                Put<uint64_t>(base + 0x16108, 0); MonadoDpsController(&controllerSample);
+                modifier.x[1] = 1; MonadoDpsDirectModifier(&modifier);
+                assert(modifier.x[1] == 1);
+                Put<uint32_t>(ui + 0x54, 1);
+            }
+            // The setter can publish ownership before the next palette update.
+            artInputs[0] = {}; artCapturePalette = 0;
+            artInputs[0].previous = ArtTriggers; artInputs[0].sampledAt = GetTickCount64();
+            Ctx early{}; early.x[0] = ui; early.x[1] = 1;
+            MonadoDpsDirectModifier(&early);
+            assert(early.x[1] == 0 && artInputs[0].request == 9 && LiveDirectPalette() == ui);
+            assert(MonadoDpsArtShortcut(&battlePalette) == 9);
+            artInputs[0] = {};
             // Quest result appears while a shortcut is still held/captured.
             artInputs[0] = {};
             MonadoDpsArtShortcut(&battlePalette);

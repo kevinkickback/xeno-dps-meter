@@ -55,6 +55,8 @@ for address, call in (
     (0x2e8820, 'MonadoDpsQte(c, false);'),
     (0x2e8550, 'MonadoDpsQte(c, false);'),
     (0x2e8e60, 'MonadoDpsQte(c, false);'),
+    (0x2d19f0, 'MonadoDpsDirectModifier(c);'),
+    (0x2d1a70, 'MonadoDpsDirectModifier(c);'),
     (0x293950, 'MonadoDpsQuestPrompt(c, true);'),
     (0x294020, 'MonadoDpsQuestPrompt(c, false);'),
     (0x2940a0, 'MonadoDpsQuestPrompt(c, false);'),
@@ -65,6 +67,9 @@ for address, call in (
     entry = f'void f_{0x7100000000 + address:x}(Ctx *__restrict c) {{'
     CONTEXT_INPUT_EDITS[entry] = entry + '\n  ' + call
 GUEST_SIGNATURES = {
+    # Native camera modifier input-lock setter, reached only from 161F08.
+    0x2d1a70: '085440b93f0000728900805229119f1a08791d120801092a085400b9c0035fd6',
+
     # Quest result view lifecycle/input flags and center/party-bank transitions.
     0x293950: '7f2303d5ffc301d1fd7b04a9f52b00f9f44f06a9fd030191f40301aaf30300aa',
     0x294020: '7f2303d5fd7bbea9f30b00f9fd030091284a00d0f30300aa082544f908410091',

@@ -21,7 +21,7 @@ def main():
     env = os.environ.copy()
     env['ZIG_GLOBAL_CACHE_DIR'] = str(root / 'zig-global')
     env['ZIG_LOCAL_CACHE_DIR'] = str(root / 'zig-local')
-    for name in ('dps-check', 'xc1de-payload-check'):
+    for name in ('dps-check', 'xc1de-payload-check', 'arts-glyph-check'):
         executable = destination / (name + '.exe')
         subprocess.run([str(zig), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++20',
                         '-O1', '-UNDEBUG', '-fno-exceptions', '-fno-rtti', '-I' + str(include),
@@ -29,7 +29,7 @@ def main():
                        cwd=root, env=env, check=True)
         command = [str(executable)]
         subprocess.run(command, cwd=install, check=True)
-    print('PASS: both direct-branch control checks ran with assertions explicitly enabled', flush=True)
+    print('PASS: all three direct-branch control checks ran with assertions explicitly enabled', flush=True)
 
 
 if __name__ == '__main__':

@@ -353,6 +353,7 @@ struct ArtShortcutInput {
 
 uint64_t artPalette = 0;
 uint64_t artCenterPalette = 0;
+uint64_t artCapturePalette = 0, artCaptureVtable = 0;
 ULONGLONG artPaletteSampledAt = 0;
 std::array<ArtShortcutInput, 9> artInputs;
 
@@ -428,7 +429,7 @@ ControllerInput TakeControllerInput(bool allowed, bool cancel, ULONGLONG now) {
         controller.handledChord = true;
     }
     if (!allowed || !(active & QuickArtsFeature) || controller.moving || controller.chord) {
-        artPalette = artCenterPalette = 0;
+        artPalette = artCenterPalette = artCapturePalette = artCaptureVtable = 0;
         for (auto& input : artInputs)
             input.Update(input.previous, input.sample, 0, input.sampledAt, directArtsRequested);
     }
@@ -721,6 +722,21 @@ bool OrdinaryArtPalette(uint64_t palette, bool allowPartyBank = false) {
         return false;
     const auto view = Guest<uint64_t>(Guest<uint64_t>(palette + 0x28) + 8);
     return Guest<uint64_t>(view + 0xfe8) != 0 && Guest<uint32_t>(palette + 0x1c8) < 9;
+}
+
+bool DirectCapturePalette(uint64_t palette) {
+    const auto phase = Guest<uint32_t>(palette + 0x1c4);
+    if (phase < 1 || phase > 4 || !(Guest<uint32_t>(palette + 0x54) & 1) ||
+        Guest<uint32_t>(palette + 0x5c) > 1 || Guest<uint32_t>(palette + 0x1c8) >= 9) return false;
+    const auto view = Guest<uint64_t>(Guest<uint64_t>(palette + 0x28) + 8);
+    return Guest<uint64_t>(view + 0xfe8) != 0;
+}
+
+// Caller holds controllerLock. Modifier menus lock the palette, not ownership
+// of the two-trigger bypass. A render snapshot's age cannot leak the chord.
+uint64_t LiveDirectPalette() {
+    return artCapturePalette && Guest<uint64_t>(artCapturePalette) == artCaptureVtable &&
+        DirectCapturePalette(artCapturePalette) ? artCapturePalette : 0;
 }
 
 bool NativeTimingCircle() {
@@ -1389,13 +1405,21 @@ struct ArtHintSettings {
     bool printedLabels = false;
 };
 
-ArtHintSettings LoadArtHintSettings(const wchar_t* ini, bool directions = false) {
+ArtHintSettings LoadArtHintSettings(const wchar_t* ini, bool directions = false,
+    const wchar_t* promptIni = xc1dePort ? L"nxrt.ini" : nullptr) {
     const auto read = [ini](const wchar_t* section, const wchar_t* key, const wchar_t* fallback) {
         wchar_t value[48]{};
         GetPrivateProfileStringW(section, key, fallback, value, std::size(value), ini);
         return std::wstring(value);
     };
     auto style = read(L"prompts", L"style", L"auto");
+    if (promptIni && _wcsicmp(style.c_str(), L"auto") == 0) {
+        wchar_t nativeStyle[48]{}, promptPath[MAX_PATH]{};
+        const auto length = GetFullPathNameW(promptIni, std::size(promptPath), promptPath, nullptr);
+        GetPrivateProfileStringW(L"prompts", L"style", L"auto", nativeStyle, std::size(nativeStyle),
+            length && length < std::size(promptPath) ? promptPath : promptIni);
+        style = nativeStyle;
+    }
     if (_wcsicmp(style.c_str(), L"auto") == 0) {
         auto device = Environment(L"NXRT_MONADO_PROMPT_DEVICE");
         if (device.empty()) device = L"monado-data/prompt-device.txt";
@@ -1441,6 +1465,25 @@ struct ArtGlyph {
     std::vector<uint32_t> pixels;
 };
 
+void TrimArtGlyph(ArtGlyph& glyph) {
+    if (!glyph.side || glyph.pixels.size() != size_t(glyph.side * glyph.side)) return;
+    int left = glyph.side, top = glyph.side, right = -1, bottom = -1;
+    for (int y = 0; y < glyph.side; ++y) for (int x = 0; x < glyph.side; ++x)
+        if ((glyph.pixels[y * glyph.side + x] >> 24) > 8) {
+            left = (std::min)(left, x); top = (std::min)(top, y);
+            right = (std::max)(right, x); bottom = (std::max)(bottom, y);
+        }
+    if (right < left) { glyph = {}; return; }
+    const int side = (std::min)(glyph.side, (std::max)(right - left + 1, bottom - top + 1) + 4);
+    left = (std::clamp)((left + right + 1 - side) / 2, 0, glyph.side - side);
+    top = (std::clamp)((top + bottom + 1 - side) / 2, 0, glyph.side - side);
+    std::vector<uint32_t> pixels(side * side);
+    for (int y = 0; y < side; ++y)
+        std::copy_n(glyph.pixels.begin() + (top + y) * glyph.side + left, side, pixels.begin() + y * side);
+    glyph.side = side;
+    glyph.pixels = std::move(pixels);
+}
+
 using ArtGlyphs = std::array<ArtGlyph, 4>;
 
 uint32_t PremultipliedGlyphPixel(const uint8_t* rgba) {
@@ -1477,17 +1520,18 @@ ArtGlyphs ReadArtAtlas(const std::filesystem::path& path, const std::array<int, 
     while (gobHeight < 16 && height / 4 > 8 * gobHeight) gobHeight *= 2;
     ArtGlyphs glyphs;
     for (size_t i = 0; i < glyphs.size(); ++i) {
-        if (cells[i] < 0) continue;
+        if (cells[i] < 0 || cells[i] >= 32) continue;
         auto& image = glyphs[i];
         image.side = side;
         image.pixels.resize(side * side);
         for (int y = 0; y < blocks; ++y) {
             for (int x = 0; x < blocks; ++x) {
-                const int xb = (cells[i] * blocks + x) * 16;
-                const int gob = (y / (8 * gobHeight)) * stride * gobHeight +
-                    (xb / 64) * gobHeight + (y % (8 * gobHeight)) / 8;
-                const auto at = start + gob * 512 + (xb % 64 / 32) * 256 + (y % 8 / 2) * 64 +
-                    (xb % 32 / 16) * 32 + (y % 2) * 16;
+                const int xb = ((cells[i] % 8) * blocks + x) * 16;
+                const int yb = (cells[i] / 8) * blocks + y;
+                const int gob = (yb / (8 * gobHeight)) * stride * gobHeight +
+                    (xb / 64) * gobHeight + (yb % (8 * gobHeight)) / 8;
+                const auto at = start + gob * 512 + (xb % 64 / 32) * 256 + (yb % 8 / 2) * 64 +
+                    (xb % 32 / 16) * 32 + (yb % 2) * 16;
                 if (at + 16 > bytes.size() - 40) return {};
                 alignas(uint64_t) std::array<uint8_t, 16> block{};
                 std::copy_n(bytes.data() + at, 16, block.data());
@@ -1500,6 +1544,7 @@ ArtGlyphs ReadArtAtlas(const std::filesystem::path& path, const std::array<int, 
             }
         }
     }
+    for (auto& glyph : glyphs) TrimArtGlyph(glyph);
     return glyphs;
 }
 
@@ -1507,10 +1552,10 @@ bool HasArtGlyphs(const ArtGlyphs& glyphs) {
     return std::any_of(glyphs.begin(), glyphs.end(), [](const ArtGlyph& glyph) { return glyph.side > 0; });
 }
 
-ArtGlyphs LoadArtGlyphs(const ArtHintSettings& settings) {
+ArtGlyphs LoadArtGlyphs(const ArtHintSettings& settings, bool directions = false) {
     constexpr std::array logicalCells{5, 4, 7, 6}; // Game atlas order is X, Y, A, B.
     if (xc1dePort) {
-        if (settings.style == ArtPromptStyle::PlayStation) {
+        if (settings.style == ArtPromptStyle::PlayStation && !directions) {
             constexpr int side = 96;
             constexpr size_t size = side * side * 4;
             std::ifstream file(std::filesystem::path(L"app/engine/xeno_dps_prompt_ps.rgba"), std::ios::binary | std::ios::ate);
@@ -1529,6 +1574,7 @@ ArtGlyphs LoadArtGlyphs(const ArtHintSettings& settings) {
                 for (size_t j = 0; j < glyphs[i].pixels.size(); ++j)
                     glyphs[i].pixels[j] = PremultipliedGlyphPixel(tile.data() + j * 4);
             }
+            for (auto& glyph : glyphs) TrimArtGlyph(glyph);
             return glyphs;
         }
         // XC1DE's Xbox patch reorders original face cells. Look up the
@@ -1540,18 +1586,33 @@ ArtGlyphs LoadArtGlyphs(const ArtHintSettings& settings) {
             if (settings.labels[i].size() != 1) continue;
             const auto letter = letters.find(settings.labels[i][0]);
             if (letter != letters.npos) cells[i] = static_cast<int>(letter) + 4;
+            constexpr std::wstring_view arrows = L"←↑↓→";
+            constexpr int dpad[]{24, 27, 26, 25};
+            const auto direction = arrows.find(settings.labels[i][0]);
+            if (direction != arrows.npos) cells[i] = dpad[direction];
         }
         auto glyphs = ReadArtAtlas(L"app/engine/xeno_dps_prompt_hud.wilay", cells);
         if (HasArtGlyphs(glyphs)) return glyphs;
         return ReadArtAtlas(L"romfs/menu/image/icon_button.wilay", cells);
     }
+    auto mappedCells = logicalCells;
+    if (directions) {
+        mappedCells.fill(-1);
+        constexpr std::wstring_view arrows = L"←↑↓→";
+        constexpr int dpad[]{24, 27, 26, 25};
+        for (size_t i = 0; i < mappedCells.size(); ++i) {
+            if (settings.labels[i].size() != 1) continue;
+            const auto direction = arrows.find(settings.labels[i][0]);
+            if (direction != arrows.npos) mappedCells[i] = dpad[direction];
+        }
+    }
     constexpr auto atlas = L"menu/image/icon_button.wilay";
     const auto overrides = Environment(L"NXRT_MONADO_BASE_OVERRIDES");
     if (!overrides.empty()) {
-        auto glyphs = ReadArtAtlas(std::filesystem::path(overrides) / atlas, logicalCells);
+        auto glyphs = ReadArtAtlas(std::filesystem::path(overrides) / atlas, mappedCells);
         if (HasArtGlyphs(glyphs)) return glyphs;
     }
-    return settings.style == ArtPromptStyle::Switch ? ReadArtAtlas(std::filesystem::path(L"romfs") / atlas, logicalCells)
+    return settings.style == ArtPromptStyle::Switch ? ReadArtAtlas(std::filesystem::path(L"romfs") / atlas, mappedCells)
                                                    : ArtGlyphs{};
 }
 
@@ -1562,8 +1623,8 @@ RECT ArtBadgeRect(RECT client, uint64_t bank, int index, bool keepAspect, bool d
     const LONG frameHeight = keepAspect ? (std::min<LONG>)(height, MulDiv(width, 9, 16)) : height;
     const auto slot = ArtSlotPosition(index + (bank == PadRight ? 5 : 0), diamond);
     const LONG centerX = client.left + width / 2 + MulDiv(slot.x, frameWidth, 1280);
-    const LONG centerY = client.top + (height - frameHeight) / 2 + MulDiv(568 + slot.y, frameHeight, 720);
-    const LONG diameter = (std::max)(18, MulDiv(19, frameHeight, 720));
+    const LONG centerY = client.top + (height - frameHeight) / 2 + MulDiv((diamond ? 584 : 568) + slot.y, frameHeight, 720);
+    const LONG diameter = (std::max)(18, MulDiv(diamond ? 22 : 19, frameHeight, 720));
     return {centerX - diameter / 2, centerY - diameter / 2,
         centerX - diameter / 2 + diameter, centerY - diameter / 2 + diameter};
 }
@@ -1719,7 +1780,7 @@ DWORD WINAPI HudThread(void*) {
     bool artHintsLoaded = false;
     std::array<HWND, 4> directionHints{};
     ArtHintSettings directionHintSettings{};
-    const ArtGlyphs directionGlyphs{}; // D-pad prompts use mapped text labels.
+    ArtGlyphs directionGlyphs{};
     bool enabled = true;
     bool heldToggle = false;
     bool heldMove = false;
@@ -1773,6 +1834,7 @@ DWORD WINAPI HudThread(void*) {
             artHintSettings = LoadArtHintSettings(controlsFile);
             directionHintSettings = LoadArtHintSettings(controlsFile, true);
             artGlyphs = LoadArtGlyphs(artHintSettings);
+            directionGlyphs = LoadArtGlyphs(directionHintSettings, true);
             artHintsLoaded = true;
             Status("art-prompts", HasArtGlyphs(artGlyphs) ? "game-art" : "text-fallback");
         }
@@ -2010,6 +2072,31 @@ void MonadoDpsQuestPrompt(Ctx* context, bool active) {
     }
 }
 
+void MonadoDpsDirectModifier(Ctx* context) {
+    const auto palette = context->x[0];
+    if (!directArtsRequested || !(features.load(std::memory_order_relaxed) & QuickArtsFeature) ||
+        !controllerAllowed.load(std::memory_order_relaxed) || !ArtCombatActive() ||
+        NativeTimingCircle() || NativeQuestPrompt() || ReadHudState(true) != HudState::Gameplay ||
+        !DirectCapturePalette(palette)) return;
+    AcquireSRWLockExclusive(&controllerLock);
+    artCapturePalette = palette;
+    artCaptureVtable = Guest<uint64_t>(palette);
+    const auto now = GetTickCount64();
+    for (auto& input : artInputs) {
+        if (now - input.sampledAt >= 750) continue;
+        const bool both = (input.previous & ArtTriggers) == ArtTriggers;
+        if (!both && !input.centerBypass) continue;
+        context->x[1] = 0; // Both native party-bank and camera-lock setters.
+        if (!input.centerBypass && both) {
+            input.centerBypass = true;
+            input.request = 9;
+            input.requestPalette = palette;
+            input.requestedAt = now;
+        }
+    }
+    ReleaseSRWLockExclusive(&controllerLock);
+}
+
 void MonadoDpsController(Ctx* context) {
     const auto state = context->x[31];
     // GetNpadState has returned into the caller's stack buffer. All five styles
@@ -2035,11 +2122,11 @@ void MonadoDpsController(Ctx* context) {
     }
     auto& input = artInputs[id == 0x20 ? 8 : id];
     const auto now = GetTickCount64();
-    const bool allowed = (active & QuickArtsFeature) && inField &&
-        now - artPaletteSampledAt < ArtSampleTimeout && !controller.moving && !controller.chord;
-    // Finish suppressing captured buttons until release, even after toggling off.
     const bool centerChord = directArtsRequested && ((buttons & ArtTriggers) == ArtTriggers || input.centerBypass);
-    filtered = input.Update(filtered, Guest<uint64_t>(state), allowed ? (centerChord ? artCenterPalette : artPalette) : 0,
+    const bool allowed = (active & QuickArtsFeature) && inField && !controller.moving && !controller.chord;
+    const auto routing = allowed && centerChord ? LiveDirectPalette() : 0;
+    const auto palette = centerChord ? routing : allowed && now - artPaletteSampledAt < ArtSampleTimeout ? artPalette : 0;
+    filtered = input.Update(filtered, Guest<uint64_t>(state), palette,
         now, directArtsRequested, fullHandoff, allyB);
     ReleaseSRWLockExclusive(&controllerLock);
     if (filtered != buttons)
@@ -2141,11 +2228,19 @@ int MonadoDpsArtShortcut(Ctx* context) {
     const bool centerAllowed = field && OrdinaryArtPalette(palette, true);
     int slot = -1;
     AcquireSRWLockExclusive(&controllerLock);
+    artCapturePalette = field && DirectCapturePalette(palette) ? palette : 0;
+    artCaptureVtable = artCapturePalette ? Guest<uint64_t>(palette) : 0;
     artPalette = allowed ? palette : 0;
     artCenterPalette = centerAllowed ? palette : 0;
     artPaletteSampledAt = now;
     for (auto& input : artInputs) {
-        if (slot < 0 && (directArtsRequested && input.request == 9 ? centerAllowed : allowed) && input.requestPalette == palette && now - input.requestedAt < ArtSampleTimeout &&
+        // Camera release can trail the SDK poll by a frame. Keep a fresh focus
+        // request through that modifier lock, but never through modal handoff.
+        if (directArtsRequested && input.request == 9 && field && DirectCapturePalette(palette) &&
+            !Guest<uint32_t>(palette + 0x5c) && (Guest<uint32_t>(palette + 0x54) & 4) &&
+            input.requestPalette == palette && now - input.requestedAt < 750) continue;
+        if (slot < 0 && (directArtsRequested && input.request == 9 ? centerAllowed : allowed) && input.requestPalette == palette && now - input.requestedAt <
+            (directArtsRequested && input.request == 9 ? 750 : ArtSampleTimeout) &&
             !(NativeAllyInteraction() && (input.request == 7 || (!directArtsRequested && input.request == 2))))
             slot = input.request;
         input.request = -1;
