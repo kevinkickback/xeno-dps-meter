@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Install the source-level Xeno DPS hook into an existing XC1DE 0.0.4 setup."""
+"""Install the combat tools DLL and loader into an existing XC1DE 0.0.4 setup."""
 
 import argparse
 import configparser

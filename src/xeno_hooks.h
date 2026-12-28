@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Linked adapter for the unmodified upstream hook registry. The stock DLL keeps
-// its own built-in registry; all lifted callouts are chained through both.
+// Payload callbacks for the upstream hook registry. The executable loader
+// forwards stock callouts before dispatching to this DLL's registry.
 #define nx_site_inline xeno_registry_inline
 #define nx_site_midhook xeno_registry_mid
 #define nx_hook_entry xeno_registry_entry
@@ -10,11 +10,6 @@
 #undef nx_hook_entry
 
 namespace xeno_hooks {
-using InlineDispatch = void (*)(Ctx*, uint64_t);
-using SiteDispatch = int (*)(Ctx*, uint64_t);
-InlineDispatch stockInline = nullptr;
-SiteDispatch stockMid = nullptr, stockEntry = nullptr;
-
 template<typename T> void PutGuest(uint64_t address, T value) {
     WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(address), &value, sizeof(value), nullptr);
 }
@@ -84,32 +79,3 @@ bool Register() {
     return true;
 }
 } // namespace xeno_hooks
-
-#ifndef XENO_DPS_LOADABLE
-// Define the standard generated-code ABI in the EXE, forwarding to the stock
-// DLL explicitly. Never resolve through the EXE or recurse into these wrappers.
-extern "C" void nx_site_inline(Ctx* c, uint64_t address) {
-    xeno_hooks::stockInline(c, address);
-    xeno_registry_inline(c, address);
-}
-extern "C" int nx_site_midhook(Ctx* c, uint64_t address) {
-    if (const auto handled = xeno_hooks::stockMid(c, address)) return handled;
-    return xeno_registry_mid(c, address);
-}
-extern "C" int nx_hook_entry(Ctx* c, uint64_t address) {
-    if (const auto handled = xeno_hooks::stockEntry(c, address)) return handled;
-    return xeno_registry_entry(c, address);
-}
-
-bool XenoInstallHooks() {
-    const auto runtime = GetModuleHandleW(xc1dePort ? L"xc1de_rt.dll" : L"xc2_rt.dll");
-    if (!runtime) return false;
-    xeno_hooks::stockInline = reinterpret_cast<xeno_hooks::InlineDispatch>(GetProcAddress(runtime, "nx_site_inline"));
-    xeno_hooks::stockMid = reinterpret_cast<xeno_hooks::SiteDispatch>(GetProcAddress(runtime, "nx_site_midhook"));
-    xeno_hooks::stockEntry = reinterpret_cast<xeno_hooks::SiteDispatch>(GetProcAddress(runtime, "nx_hook_entry"));
-    return xeno_hooks::stockInline && xeno_hooks::stockMid && xeno_hooks::stockEntry && xeno_hooks::Register();
-}
-
-#else
-bool XenoInstallHooks() { return xeno_hooks::Register(); }
-#endif

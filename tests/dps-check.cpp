@@ -25,7 +25,7 @@ int main() {
     std::ofstream(selector, std::ios::binary) << "\xef\xbb\xbf" "Xeno Combat Tools\tShow DPS Meter\r\n";
     assert(ProfileFeatures() == DamageFeature);
     std::ofstream(selector) << "Xeno Combat Tools\tShow AI Art Cooldown\n";
-    assert(ProfileFeatures() == CooldownFeature);
+    assert(!ProfileFeatures()); // Older labels are migrated by the installer.
     std::ofstream(selector) << "Xeno Combat Tools\tShow Combo Arts Cooldowns\n";
     assert(ProfileFeatures() == CooldownFeature);
     std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tShow DPS Meter\n";

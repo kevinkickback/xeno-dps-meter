@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Monado Next 0.1.7 / XC:DE Switch 2 Edition 2.0.0 DPS prototype.
+// Shared combat tools implementation for the loadable payload.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -20,10 +20,6 @@
 #define BCDEC_STATIC
 #define BCDEC_IMPLEMENTATION
 #include "third_party/bcdec/bcdec.h"
-
-#ifdef XENO_DPS_NATIVE_HOOKS
-bool XenoInstallHooks();
-#endif
 
 namespace {
 constexpr unsigned MaxActors = 8;
@@ -105,7 +101,6 @@ POINT panelPosition{DefaultX, DefaultY};
 bool unlocked = false;
 bool compact = false;
 constexpr std::wstring_view DpsPackage = L"Xeno Combat Tools";
-constexpr std::wstring_view LegacyPackage = L"Party DPS";
 constexpr std::string_view DpsToggle = "Xeno Combat Tools\tShow DPS Meter";
 constexpr std::string_view CooldownToggle = "Xeno Combat Tools\tShow Combo Arts Cooldowns";
 constexpr unsigned DamageFeature = 1;
@@ -168,9 +163,7 @@ bool HasLine(const std::filesystem::path& file, std::string_view wanted) {
 std::wstring_view InstalledPackage() {
     if (profileMods.empty()) return {};
     std::error_code error;
-    for (auto name : {DpsPackage, LegacyPackage}) {
-        if (std::filesystem::is_regular_file(profileMods / name / L"cheats/BB7B2F62784F5FAA.txt", error)) return name;
-    }
+    if (std::filesystem::is_regular_file(profileMods / DpsPackage / L"cheats/BB7B2F62784F5FAA.txt", error)) return DpsPackage;
     return {};
 }
 
@@ -178,14 +171,11 @@ unsigned ProfileFeatures() {
     if (standalone || xc1dePort) return PanelFeatures | (directArtsRequested ? QuickArtsFeature : 0);
     const auto installed = InstalledPackage();
     if (installed.empty()) return 0;
-    const bool legacy = installed == LegacyPackage;
-    if (HasLine(profileMods / L".disabled.txt", legacy ? "Party DPS" : "Xeno Combat Tools")) return 0;
+    if (HasLine(profileMods / L".disabled.txt", "Xeno Combat Tools")) return 0;
     const auto selected = profileMods / L".cheats_enabled.tsv";
-    const bool cooldowns = legacy ? HasLine(selected, "Party DPS\tShow AI Art Cooldowns") :
-        HasLine(selected, CooldownToggle) || HasLine(selected, "Xeno Combat Tools\tShow AI Art Cooldown");
-    return (HasLine(selected, legacy ? "Party DPS\tShow Party DPS" : DpsToggle) ? DamageFeature : 0) |
-        (cooldowns ? CooldownFeature : 0) |
-        (!legacy && HasLine(selected, QuickArtsToggle) ? QuickArtsFeature : 0);
+    return (HasLine(selected, DpsToggle) ? DamageFeature : 0) |
+        (HasLine(selected, CooldownToggle) ? CooldownFeature : 0) |
+        (HasLine(selected, QuickArtsToggle) ? QuickArtsFeature : 0);
 }
 
 void SetFeatures(unsigned enabled) {
@@ -2229,14 +2219,6 @@ int MonadoDpsArtShortcut(Ctx* context) {
 }
 
 void MonadoDpsStart() {
-#ifdef XENO_DPS_NATIVE_HOOKS
-    if (!XenoInstallHooks()) {
-        MessageBoxW(nullptr, L"The native hook bridge could not initialize. Reinstall Xeno Combat Tools for this runtime.",
-                    L"Xeno Combat Tools", MB_OK | MB_ICONERROR);
-        ExitProcess(ERROR_BAD_ENVIRONMENT);
-    }
-    Status("hook-system", "native-sites; stock-first");
-#endif
     standalone = Environment(L"MONADO_DPS_STANDALONE") == L"1";
     profileMods = Environment(L"NXRT_FS_MODS");
     if (!standalone && !xc1dePort) {
@@ -2400,7 +2382,3 @@ void MonadoDpsDamage(Ctx* context, bool direct) {
     Trace(direct ? "direct" : "linked", actor, Guest<uint64_t>(target), damage);
     ReleaseSRWLockExclusive(&lock);
 }
-
-#ifdef XENO_DPS_NATIVE_HOOKS
-#include "xeno_hooks.h"
-#endif

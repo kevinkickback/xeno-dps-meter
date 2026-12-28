@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 root = Path(__file__).resolve().parents[2]
-parser = argparse.ArgumentParser(description="Relink the DPS meter from a compatible Monado Next installation.")
+parser = argparse.ArgumentParser(description="Build the DLL loader from a compatible Monado Next installation.")
 parser.add_argument("--package", type=Path, required=True)
 parser.add_argument("--install", type=Path, required=True)
 parser.add_argument("--baseline", type=Path)
@@ -28,7 +28,6 @@ include = baseline / "third_party/nxrecomp/recomp/include"
 stub = baseline / "xc2/src/xc2_stub.cpp"
 sys.path.insert(0, str(baseline / "tools/python/Lib/site-packages"))
 sys.path.insert(0, str(root / 'src'))
-from xeno_dll_build import build_dll
 from xeno_dps_signatures import verify_main
 from xeno_hook_build import prepare_sites, bridge_import_library
 

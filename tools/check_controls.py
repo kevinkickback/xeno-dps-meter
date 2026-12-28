@@ -22,10 +22,6 @@ def main():
     env = os.environ.copy()
     env['ZIG_GLOBAL_CACHE_DIR'] = str(root / 'zig-global')
     env['ZIG_LOCAL_CACHE_DIR'] = str(root / 'zig-local')
-    for name in ('xc2_rt.dll', 'xc1de_rt.dll'):
-        subprocess.run([str(zig), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++20', '-O1', '-shared',
-                        '-I' + str(include), str(root / 'tests/hook-runtime-fixture.cpp'),
-                        '-o', str(destination / name)], cwd=root, env=env, check=True)
     for name in ('dps-check', 'xc1de-payload-check', 'arts-glyph-check', 'hooks-check', 'hooks-recomp-check'):
         executable = destination / (name + '.exe')
         subprocess.run([str(zig), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++20',
@@ -33,13 +29,10 @@ def main():
                         '-I' + str(root / 'src/third_party'), *(['-DXENO_DPS_XC1DE'] if name == 'hooks-recomp-check' else []),
                         str(root / 'tests' / (('hooks-check' if name == 'hooks-recomp-check' else name) + '.cpp')), '-luser32', '-lgdi32', '-o', str(executable)],
                        cwd=root, env=env, check=True)
-        command = [str(executable)]
-        if name.startswith('hooks-'):
-            command.append(str(destination / ('xc1de_rt.dll' if name == 'hooks-recomp-check' else 'xc2_rt.dll')))
-        subprocess.run(command, cwd=install, check=True)
+        subprocess.run([str(executable)], cwd=install, check=True)
     subprocess.run([sys.executable, '-B', str(root / 'tools/check_hook_build.py'), '--install', str(install)],
                    cwd=root, env=env, check=True)
-    print('PASS: all six control and native hook checks ran with assertions explicitly enabled', flush=True)
+    print('PASS: all six control and payload hook checks ran with assertions explicitly enabled', flush=True)
 
 
 if __name__ == '__main__':

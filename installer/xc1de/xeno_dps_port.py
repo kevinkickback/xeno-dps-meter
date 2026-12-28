@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Relink the meter into XC1DE NS2 Recomp 0.0.4 using its own build pipeline."""
+"""Build the DLL loader using XC1DE NS2 Recomp 0.0.4's own build pipeline."""
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib

@@ -1,35 +1,52 @@
-# Loadable mod DLL
+# DLL development
 
-Both supported Windows x64 targets load `xeno-combat-tools.dll` beside the game executable. The checksum is stored in `xeno-combat-tools.dll.sha256`. The mod starts through a small host loader installed once; the supplied runtime DLL stays unchanged.
+Both targets use the same architecture: a small executable loader forwards stock runtime handlers first, then dispatches to `xeno-combat-tools.dll`. The payload contains the combat tools and hook registry. The supplied runtime DLLs remain unchanged. This is the mod's own compatibility layer, not a documented upstream plugin format.
 
-## Install and update
+## Build and update
 
-Close the game and run **Install Xeno Combat Tools.cmd** as usual. The installer identifies the target and handles the transition automatically. A compatible installed loader means only the mod DLL and its checksum are updated; the game executable is not relinked. New hook locations or a changed host interface require one more loader build.
+Use the normal installer with the game closed. It uses the completed installation's bundled Python, nxrecomp and Zig tools. After the initial loader build, payload logic changes need only a DLL update:
 
-For an explicitly DLL-only update, use `--update-mod-only` with the recomp Python installer or `-UpdateModOnly` with the Monado Next PowerShell installer. These options fail rather than rebuilding an incompatible loader. Source builds use the tools already installed with each supported recomp.
+- Recomp: `installer/xc1de/deploy.py --install <game-folder> --update-mod-only`
+- Monado Next: `installer/monado-next/Install Monado Combat Tools.ps1 -InstallDirectory <game-folder> -PackageDirectory <launcher-folder> -UpdateModOnly`
 
-Restart the game after updating. The first implementation intentionally does not unload or replace a live module: UI workers and callbacks must remain valid until process exit. If the DLL is missing, fails its checksum or has an incompatible API, the loader retains stock behavior and records its state in `xeno-loader-status.tsv`.
+The explicit update-only options refuse an incompatible loader instead of relinking it. Restart after updating; live unloading/reloading is not supported. [Installation and settings](installation.md) covers profiles, migration and removal.
 
-## Older installations and other mods
+## Source layout
 
-Supported older linked versions are recognized using exact setup templates, executable markers and owned-file hashes. The installer snapshots its integration, restores the old linked version before applying the DLL loader, and restores the snapshot if the upgrade fails.
+| Files | Responsibility |
+|---|---|
+| `src/xeno_dps.cpp` | Direct Arts, diamond layout, native glyphs, contextual input guards, damage and cooldown UI |
+| `src/xeno_payload.cpp`, `src/xeno_hooks.h` | DLL entry point and registered game callbacks |
+| `src/xeno_loader.cpp`, `src/xeno_mod_api.h` | Stock-first dispatch and versioned C ABI |
+| `src/xeno_hook_sites.def`, `src/xeno_hook_words.json`, `src/xeno_dps_signatures.py` | Target hook sites and compatibility guards |
+| `src/xeno_hook_build.py`, `src/xeno_dll_build.py` | Isolated lift, loader contract and DLL build |
+| `installer/` | Target-specific launcher integration, ownership records and rollback |
 
-Recomp rebuilds stock integration using the current other-mod/cheat selections. Monado restores the original executable already verified in its mod record. Neither migration removes unrelated mod folders, saves, runtime DLLs or global settings. Existing profile selections are preserved. Unknown executable/setup/source edits or an unrecorded DLL/checksum occupying our filenames stop the operation rather than being overwritten. Cleanup uses explicit owned filenames; it does not search for similarly named mod folders and delete them.
+The build helper merges 34 declared sites per target into nxrecomp's standard callouts in an isolated lift. It checks instruction signatures, lifter inputs and cached outputs, and recompiles affected objects. It does not insert mod statements into generated game C++. A filtered import library keeps the runtime's DATA imports while resolving the three dispatchers inside the executable.
 
-Modern installs record the DLL and installed support-file hashes. Compatible updates validate those records before replacing files. Uninstall restores the appropriate stock integration and removes only recognized mod files. Backups remain available under each target's existing mod state/transition directories.
+The versioned C API validates the target, context layout and hook contract; no C++ containers or allocation ownership cross the boundary. Stock handled entry/mid hooks stop the chain. Recomp observes finalized damage at `main+0x4FE47C` / `0x4FC8C4`; Monado uses `0x4FE470` / `0x4FC8A4`, after built-in cheat handlers.
 
-## Loader interface
+The DLL exports only `XenoCombatQueryV1`. The loader uses an explicit path beside the executable, restricted dependency search, an installer-written SHA-256 pin, and mapped API/function checks. It keeps the DLL loaded until exit. The pin catches corruption or an unrecorded replacement; it is not a signature or sandbox. Missing or incompatible payloads retain stock behavior and report to `xeno-loader-status.tsv`. No injection, service, autostart entry or antivirus exclusion is installed. Unsigned builds can still receive antivirus or SmartScreen warnings.
 
-`src/xeno_mod_api.h` defines a versioned C ABI. The host passes a guest-call service, target, context ABI/size and hook contract. The DLL exports only `XenoCombatQueryV1` and returns its startup/dispatch table. No C++ containers or ownership of allocated memory cross this boundary.
+The `legacy_native_link.txt` and `legacy_owned.json` installer data exist only to recognize and safely remove old installations. They do not provide an executable-linked build mode.
 
-The loader forwards stock handlers first, validates the returned table and executable callbacks against the loaded module, copies the accepted table and keeps the DLL loaded. It loads one explicit file beside the executable with a restricted dependency search. Standard Windows BCrypt supplies SHA-256; no custom cryptography, process injection, service, autostart entry or antivirus exclusion is installed.
+## Gameplay integration
 
-DLLs still execute trusted native code. The checksum helps detect corruption or an unrecorded replacement; someone able to replace both the DLL and checksum can bypass that integrity pin. It is not a signature or sandbox. Use the locally built package or a trusted distribution. Unsigned builds can still receive antivirus or SmartScreen warnings; a clean local scan is not a universal guarantee.
+Quick Arts selects the equipped visual slot and submits one native confirm; the game retains target, range, cooldown, queue, damage and animation validation. Native Art clips form the diamonds. The current native D-pad cells Left/Up/Down/Right are **24/22/23/25**. No XC3 battle code or assets are transplanted.
 
-## Verification and platforms
+Engage's native battle-focus flag permits direct input during approach before attack range. Both triggers focus the center without confirming and suppress modifier menus until both are released. Timing circles and quest results hand off all buttons; only an actual visible ally interaction prompt reserves B. Held buttons must be released before they can cast again.
 
-`tools/check_dll.py` tests missing/bad modules, checksum rejection before loading, invalid API pointers/callbacks, ABI mismatches, stock-first dispatch and restart-only lifetime. It replaces two fixture DLLs while verifying the host executable remains byte-identical, and queries both production payloads without starting the game. `tools/check_dll_installer.py` tests scoped legacy cleanup, failure rollback, preservation of unrelated files/settings and refusal of unknown edits. Existing control, damage and glyph checks remain in `tools/check_controls.py`.
+## Validation
 
-The release workflow packages source on an Ubuntu runner; that is not a native Linux game build.
+Run with the bundled Python against a completed recomp installation:
 
-The supported Monado Next 0.1.7 and XC1DE NS2 Recomp 0.0.4 packages target Windows x64. This DLL/Win32 overlay does not provide a native Linux port. Wine/Proton compatibility is separate from native support and is not established by these tests. The upstream projects do not currently document an external native-plugin format; this is Xeno Combat Tools' own compatibility layer.
+```text
+python tools/check_controls.py --install <recomp-folder>
+python tools/check_dll.py --install <recomp-folder>
+python tools/check_dll_installer.py --install <recomp-folder>
+python tools/package.py --version 0.0.0
+```
+
+The checks cover input/context guards, layout, damage, actual glyphs, payload registries for both targets, instruction/import contracts, stock-first loader dispatch, ABI and checksum rejection, DLL replacement with an unchanged host, and scoped migration/rollback. Game code, native assets and binaries stay local build outputs. Source packaging CI on Ubuntu does not provide a native Linux game build; supported packages and this Win32 UI target Windows x64.
+
+Gameplay acceptance remains necessary: all eight Arts, both trigger orders and center selection, engage outside attack range, timing circles, visible ally B interactions, quest results, Monado's F1 toggle, remapped controls, Chain Attacks, visions, all characters and Future Connected. Automated tests do not establish complete gameplay compatibility.
