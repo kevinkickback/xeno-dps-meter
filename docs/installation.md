@@ -2,6 +2,8 @@
 
 Supports **Monado Next 0.1.7** and **XC1DE NS2 Recomp 0.0.4** on Windows x64 with a completed **Switch 2 Edition 2.0.0** setup.
 
+The installer uses Windows PowerShell 5.1 (included with Windows 10/11) and the Python, Zig compiler, nxrecomp modules and build files supplied by the completed recomp setup. **No separate system Python, Visual Studio or compiler installation is required.** Keep recomp's `app` tools/build files, or Monado Next's original launcher package and `.local/xcde-baseline` tools; the game executable alone is not sufficient.
+
 ## Install, update and remove
 
 1. Close the game and extract the Xeno Combat Tools package.
