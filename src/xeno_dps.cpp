@@ -109,9 +109,8 @@ constexpr unsigned CooldownFeature = 2;
 constexpr unsigned QuickArtsFeature = 4;
 constexpr unsigned PanelFeatures = DamageFeature | CooldownFeature;
 constexpr std::string_view QuickArtsToggle = "Xeno Combat Tools\tQuick Arts";
-bool iniQuickArts = false;
 std::atomic<uint64_t> nativeQteOwner{0}, nativeActionPrompt{0}, nativeQuestPrompt{0};
-bool directArtsRequested = false;
+bool directArtsRequested = true;
 std::filesystem::path profileMods;
 std::atomic<unsigned> features{0};
 const char* ProfileStatus(unsigned active) {
@@ -172,7 +171,7 @@ std::wstring_view InstalledPackage() {
 }
 
 unsigned ProfileFeatures() {
-    if (standalone || xc1dePort) return PanelFeatures | ((iniQuickArts || directArtsRequested) ? QuickArtsFeature : 0);
+    if (standalone || xc1dePort) return PanelFeatures | (directArtsRequested ? QuickArtsFeature : 0);
     const auto installed = InstalledPackage();
     if (installed.empty()) return 0;
     const bool legacy = installed == LegacyPackage;
@@ -182,7 +181,7 @@ unsigned ProfileFeatures() {
         HasLine(selected, CooldownToggle) || HasLine(selected, "Xeno Combat Tools\tShow AI Art Cooldown");
     return (HasLine(selected, legacy ? "Party DPS\tShow Party DPS" : DpsToggle) ? DamageFeature : 0) |
         (cooldowns ? CooldownFeature : 0) |
-        (!legacy && HasLine(selected, QuickArtsToggle) ? QuickArtsFeature : 0);
+        (!legacy && directArtsRequested && HasLine(selected, QuickArtsToggle) ? QuickArtsFeature : 0);
 }
 
 void SetFeatures(unsigned enabled) {
@@ -222,7 +221,6 @@ constexpr std::array<uint64_t, 4> ArtFaceButtons{1ULL << 3, 1ULL << 2, PadB, 1UL
 constexpr std::array<uint64_t, 4> ArtDirectionButtons{PadLeft, PadUp, PadDown, PadRight};
 constexpr uint64_t ArtFaceMask = 0xf;
 constexpr ULONGLONG ArtSampleTimeout = 120;
-constexpr ULONGLONG ArtHoldMs = 120;
 constexpr uint64_t NativeArtOrder = 0x7100A0B378ULL;
 bool diamondArtsRequested = false;
 std::atomic<bool> diamondArtsApplied{false};
@@ -238,123 +236,59 @@ constexpr POINT ArtSlotPosition(int slot, bool diamond) {
 }
 
 struct ArtShortcutInput {
-    uint64_t previous = 0;
-    uint64_t heldDirection = 0;
-    uint64_t suppressed = 0;
-    uint64_t replay = 0;
-    uint64_t sample = 0;
-    uint64_t requestPalette = 0;
-    uint64_t previousPalette = 0;
-    ULONGLONG pressedAt = 0;
-    ULONGLONG sampledAt = 0;
-    ULONGLONG requestedAt = 0;
+    uint64_t previous = 0, suppressed = 0, sample = 0, requestPalette = 0, previousPalette = 0;
+    ULONGLONG sampledAt = 0, requestedAt = 0;
     int request = -1;
-    bool armed = false;
-    bool centerBypass = false;
+    bool armed = false, centerBypass = false;
 
     uint64_t Update(uint64_t buttons, uint64_t sampleNumber, uint64_t palette, ULONGLONG now,
-                    bool direct = false, bool fullHandoff = false, bool allyB = false) {
+                    bool fullHandoff = false, bool allyB = false) {
         if (fullHandoff) {
             *this = {};
-            previous = buttons;
-            sample = sampleNumber;
-            sampledAt = now;
+            previous = buttons; sample = sampleNumber; sampledAt = now;
             return buttons;
         }
-        if (sampleNumber != sample || buttons != previous) replay = 0;
-        sample = sampleNumber;
-        sampledAt = now;
+        sample = sampleNumber; sampledAt = now;
         suppressed &= buttons;
         if (allyB) {
             suppressed &= ~PadB;
-            if (request == 7 || (!direct && request == 2)) request = -1;
+            if (request == 7) request = -1;
         }
         const auto pressed = buttons & ~previous;
         previous = buttons;
-        if (direct && palette && (buttons & ArtTriggers) == ArtTriggers && !centerBypass) {
+        if (palette && (buttons & ArtTriggers) == ArtTriggers && !centerBypass) {
             centerBypass = true;
-            request = 9; // Focus Talent/center only; never confirm it.
-            requestPalette = palette;
-            requestedAt = now;
+            request = 9; // Focus center, never confirm.
+            requestPalette = palette; requestedAt = now;
         }
         if (centerBypass) {
             if (!(buttons & ArtTriggers)) centerBypass = false;
             else {
-                armed = false;
-                heldDirection = replay = suppressed = 0;
-                previousPalette = palette;
-                return buttons & ~ArtTriggers; // Keep stock RT party commands closed.
+                armed = false; suppressed = 0; previousPalette = palette;
+                return buttons & ~ArtTriggers;
             }
         }
-        if (direct) {
-            const auto shortcutMask = (ArtFaceMask | PadDirections) & ~(allyB ? PadB : 0);
-            heldDirection = replay = 0;
-            armed = palette && !(buttons & (ArtTriggers | PadSticks));
-            if (palette != previousPalette || !armed) request = -1;
-            // A button held across a menu, modifier or palette transition must
-            // be released before it can become an Art shortcut.
-            const bool entered = palette != previousPalette;
-            previousPalette = palette;
-            const auto candidates = (entered ? 0 : pressed) & ~suppressed & shortcutMask;
-            if (armed) {
-                suppressed |= buttons & shortcutMask;
-                // Reject chords and D-pad diagonals instead of choosing an Art
-                // by iteration order. One press produces one native confirm.
-                if (candidates && !(candidates & (candidates - 1)) &&
-                    (buttons & shortcutMask) == candidates) {
-                    const auto dpad = std::find(ArtDirectionButtons.begin(), ArtDirectionButtons.end(), candidates);
-                    const auto face = std::find(ArtFaceButtons.begin(), ArtFaceButtons.end(), candidates);
-                    if (dpad != ArtDirectionButtons.end() || face != ArtFaceButtons.end()) {
-                        request = dpad != ArtDirectionButtons.end() ? static_cast<int>(dpad - ArtDirectionButtons.begin())
-                            : 5 + static_cast<int>(face - ArtFaceButtons.begin());
-                        requestPalette = palette;
-                        requestedAt = now;
-                    }
-                }
-            }
-            return buttons & ~suppressed;
-        }
-        const auto direction = buttons & ArtBankDirections;
-        const bool ordinaryInput = palette && !(buttons & (ArtTriggers | PadUp | PadDown)) &&
-            direction != ArtBankDirections;
-        if (!ordinaryInput) {
-            heldDirection = 0;
-            armed = false;
-            request = -1;
-            replay = 0;
-        } else if (heldDirection && !(buttons & heldDirection)) {
-            if (!armed) replay = heldDirection;
-            heldDirection = 0;
-            armed = false;
-        }
-        if (ordinaryInput && !heldDirection && (pressed & direction) && !suppressed) {
-            heldDirection = direction;
-            pressedAt = now;
-        }
-        if (heldDirection) {
-            suppressed |= heldDirection;
-            // Wait for an actual held sample. A late release still counts as
-            // a tap if no sample ever armed the shortcut.
-            armed = now - pressedAt >= ArtHoldMs;
-        }
+        const auto shortcutMask = (ArtFaceMask | PadDirections) & ~(allyB ? PadB : 0);
+        armed = palette && !(buttons & (ArtTriggers | PadSticks));
+        const bool entered = palette != previousPalette;
+        if (entered || !armed) request = -1;
+        previousPalette = palette;
+        const auto candidates = (entered ? 0 : pressed) & ~suppressed & shortcutMask;
         if (armed) {
-            const auto face = pressed & ArtFaceMask & ~(allyB ? PadB : 0);
-            suppressed |= face;
-            const auto button = std::find(ArtFaceButtons.begin(), ArtFaceButtons.end(), face);
-            if (button != ArtFaceButtons.end()) {
-                request = static_cast<int>(button - ArtFaceButtons.begin()) + (heldDirection == PadRight ? 5 : 0);
-                requestPalette = palette;
-                requestedAt = now;
+            suppressed |= buttons & shortcutMask;
+            if (candidates && !(candidates & (candidates - 1)) && (buttons & shortcutMask) == candidates) {
+                const auto dpad = std::find(ArtDirectionButtons.begin(), ArtDirectionButtons.end(), candidates);
+                const auto face = std::find(ArtFaceButtons.begin(), ArtFaceButtons.end(), candidates);
+                request = dpad != ArtDirectionButtons.end() ? static_cast<int>(dpad - ArtDirectionButtons.begin()) :
+                    5 + static_cast<int>(face - ArtFaceButtons.begin());
+                requestPalette = palette; requestedAt = now;
             }
         }
-        return (buttons & ~suppressed) | replay;
+        return buttons & ~suppressed;
     }
 };
 
-uint64_t artPalette = 0;
-uint64_t artCenterPalette = 0;
 uint64_t artCapturePalette = 0, artCaptureVtable = 0;
-ULONGLONG artPaletteSampledAt = 0;
 std::array<ArtShortcutInput, 9> artInputs;
 
 struct ControllerShortcuts {
@@ -429,9 +363,9 @@ ControllerInput TakeControllerInput(bool allowed, bool cancel, ULONGLONG now) {
         controller.handledChord = true;
     }
     if (!allowed || !(active & QuickArtsFeature) || controller.moving || controller.chord) {
-        artPalette = artCenterPalette = artCapturePalette = artCaptureVtable = 0;
+        artCapturePalette = artCaptureVtable = 0;
         for (auto& input : artInputs)
-            input.Update(input.previous, input.sample, 0, input.sampledAt, directArtsRequested);
+            input.Update(input.previous, input.sample, 0, input.sampledAt);
     }
     const ControllerInput result{controller.nudge, controller.toggleVisibility, controller.moving};
     controller.nudge = {};
@@ -711,22 +645,34 @@ HudState ReadHudState(bool hideDuringEvents, const char** detail = nullptr) {
     return report(HudState::Gameplay, "gameplay");
 }
 
+bool NativeBattleFocus() {
+    // 61CC30 resolves this world module. 59B628 sets/clears its active
+    // player focus flag as Engage/Disengage is accepted, before attack range.
+    const auto world = observedWorld.load(std::memory_order_relaxed);
+    const auto module = world ? WorldModule(world, 0x7100BD33E8ULL) : 0;
+    const auto component = Guest<uint64_t>(module + 0x40);
+    return component >= 8 && (Guest<uint32_t>(component - 8 + 0x7d0) & 1);
+}
+
+bool ArtCombatPhase(uint64_t palette) {
+    const auto phase = Guest<uint32_t>(palette + 0x1c4);
+    return phase <= 4 && (phase != 0 || NativeBattleFocus());
+}
+
 bool OrdinaryArtPalette(uint64_t palette, bool allowPartyBank = false) {
     // The native battle palette update ignores hidden or input-locked
     // palettes. Bit 6 switches banks, and +0x5c selects a follow-up menu.
     // The native center-command setup selects Engage in phase zero and the
     // ordinary combat commands in phases 1-4.
-    const auto phase = Guest<uint32_t>(palette + 0x1c4);
     const auto flags = Guest<uint32_t>(palette + 0x54);
-    if (phase < 1 || phase > 4 || (flags & (allowPartyBank ? 5 : 0x45)) != 1 || Guest<uint32_t>(palette + 0x5c))
+    if (!ArtCombatPhase(palette) || (flags & (allowPartyBank ? 5 : 0x45)) != 1 || Guest<uint32_t>(palette + 0x5c))
         return false;
     const auto view = Guest<uint64_t>(Guest<uint64_t>(palette + 0x28) + 8);
     return Guest<uint64_t>(view + 0xfe8) != 0 && Guest<uint32_t>(palette + 0x1c8) < 9;
 }
 
 bool DirectCapturePalette(uint64_t palette) {
-    const auto phase = Guest<uint32_t>(palette + 0x1c4);
-    if (phase < 1 || phase > 4 || !(Guest<uint32_t>(palette + 0x54) & 1) ||
+    if (!ArtCombatPhase(palette) || !(Guest<uint32_t>(palette + 0x54) & 1) ||
         Guest<uint32_t>(palette + 0x5c) > 1 || Guest<uint32_t>(palette + 0x1c8) >= 9) return false;
     const auto view = Guest<uint64_t>(Guest<uint64_t>(palette + 0x28) + 8);
     return Guest<uint64_t>(view + 0xfe8) != 0;
@@ -1587,7 +1533,7 @@ ArtGlyphs LoadArtGlyphs(const ArtHintSettings& settings, bool directions = false
             const auto letter = letters.find(settings.labels[i][0]);
             if (letter != letters.npos) cells[i] = static_cast<int>(letter) + 4;
             constexpr std::wstring_view arrows = L"←↑↓→";
-            constexpr int dpad[]{24, 27, 26, 25};
+            constexpr int dpad[]{24, 22, 23, 25};
             const auto direction = arrows.find(settings.labels[i][0]);
             if (direction != arrows.npos) cells[i] = dpad[direction];
         }
@@ -1599,7 +1545,7 @@ ArtGlyphs LoadArtGlyphs(const ArtHintSettings& settings, bool directions = false
     if (directions) {
         mappedCells.fill(-1);
         constexpr std::wstring_view arrows = L"←↑↓→";
-        constexpr int dpad[]{24, 27, 26, 25};
+        constexpr int dpad[]{24, 22, 23, 25};
         for (size_t i = 0; i < mappedCells.size(); ++i) {
             if (settings.labels[i].size() != 1) continue;
             const auto direction = arrows.find(settings.labels[i][0]);
@@ -1674,10 +1620,10 @@ LRESULT CALLBACK ArtHintProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPar
 uint64_t ArtHintBank(ULONGLONG now) {
     AcquireSRWLockShared(&controllerLock);
     uint64_t bank = 0;
-    if (artPalette && now - artPaletteSampledAt < ArtSampleTimeout) {
+    if (const auto palette = LiveDirectPalette(); palette && OrdinaryArtPalette(palette)) {
         for (const auto& input : artInputs) {
-            if (input.armed && now - input.sampledAt < ArtSampleTimeout) {
-                bank = directArtsRequested ? ArtBankDirections : input.heldDirection;
+            if (input.armed && now - input.sampledAt < 750) {
+                bank = ArtBankDirections;
                 break;
             }
         }
@@ -1727,7 +1673,7 @@ void UpdateArtHints(std::array<HWND, 4>& hints, HWND owner, HINSTANCE instance, 
     for (size_t i = 0; i < hints.size(); ++i) {
         auto& hint = hints[i];
         const auto& glyph = glyphs[i];
-        if (!show || (i == 2 && (!directArtsRequested || bank == PadRight) && NativeAllyInteraction()) ||
+        if (!show || (i == 2 && bank == PadRight && NativeAllyInteraction()) ||
             (!glyph.side && settings.labels[i].empty())) {
             if (IsWindowVisible(hint)) ShowWindow(hint, SW_HIDE);
             continue;
@@ -1919,9 +1865,9 @@ DWORD WINAPI HudThread(void*) {
         const auto controllerInput = TakeControllerInput(inForegroundField, keyboardMoveRequested || keyboardToggle, now);
         if (artHintsLoaded) {
             const auto banks = quickArts && inForegroundField ? ArtHintBank(now) : 0;
-            UpdateArtHints(artHints, gameWindow, instance, directArtsRequested ? (banks ? PadRight : 0) : banks,
+            UpdateArtHints(artHints, gameWindow, instance, banks ? PadRight : 0,
                 artHintSettings, artGlyphs);
-            UpdateArtHints(directionHints, gameWindow, instance, directArtsRequested && banks ? PadLeft : 0,
+            UpdateArtHints(directionHints, gameWindow, instance, banks ? PadLeft : 0,
                 directionHintSettings, directionGlyphs);
         }
         if (keyboardToggle || controllerInput.toggleVisibility) enabled = !enabled;
@@ -2124,10 +2070,10 @@ void MonadoDpsController(Ctx* context) {
     const auto now = GetTickCount64();
     const bool centerChord = directArtsRequested && ((buttons & ArtTriggers) == ArtTriggers || input.centerBypass);
     const bool allowed = (active & QuickArtsFeature) && inField && !controller.moving && !controller.chord;
-    const auto routing = allowed && centerChord ? LiveDirectPalette() : 0;
-    const auto palette = centerChord ? routing : allowed && now - artPaletteSampledAt < ArtSampleTimeout ? artPalette : 0;
+    const auto routing = allowed ? LiveDirectPalette() : 0;
+    const auto palette = centerChord || (routing && OrdinaryArtPalette(routing)) ? routing : 0;
     filtered = input.Update(filtered, Guest<uint64_t>(state), palette,
-        now, directArtsRequested, fullHandoff, allyB);
+        now, fullHandoff, allyB);
     ReleaseSRWLockExclusive(&controllerLock);
     if (filtered != buttons)
         WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(state + 8), &filtered, sizeof(filtered), nullptr);
@@ -2230,9 +2176,6 @@ int MonadoDpsArtShortcut(Ctx* context) {
     AcquireSRWLockExclusive(&controllerLock);
     artCapturePalette = field && DirectCapturePalette(palette) ? palette : 0;
     artCaptureVtable = artCapturePalette ? Guest<uint64_t>(palette) : 0;
-    artPalette = allowed ? palette : 0;
-    artCenterPalette = centerAllowed ? palette : 0;
-    artPaletteSampledAt = now;
     for (auto& input : artInputs) {
         // Camera release can trail the SDK poll by a frame. Keep a fresh focus
         // request through that modifier lock, but never through modal handoff.
@@ -2241,7 +2184,7 @@ int MonadoDpsArtShortcut(Ctx* context) {
             input.requestPalette == palette && now - input.requestedAt < 750) continue;
         if (slot < 0 && (directArtsRequested && input.request == 9 ? centerAllowed : allowed) && input.requestPalette == palette && now - input.requestedAt <
             (directArtsRequested && input.request == 9 ? 750 : ArtSampleTimeout) &&
-            !(NativeAllyInteraction() && (input.request == 7 || (!directArtsRequested && input.request == 2))))
+            !(NativeAllyInteraction() && input.request == 7))
             slot = input.request;
         input.request = -1;
     }
@@ -2272,12 +2215,8 @@ void MonadoDpsStart() {
     const auto length = GetFullPathNameW(MeterSettings, MAX_PATH, settingsFile, nullptr);
     if (!length || length >= MAX_PATH) settingsFile[0] = 0;
     if (settingsFile[0]) {
-        directArtsRequested = GetPrivateProfileIntW(L"Controls", L"DirectArts", 0, settingsFile) == 1;
+        directArtsRequested = GetPrivateProfileIntW(L"Controls", L"DirectArts", 1, settingsFile) == 1;
         diamondArtsRequested = GetPrivateProfileIntW(L"Controls", L"DiamondArts", directArtsRequested ? 1 : 0, settingsFile) == 1;
-    }
-    if ((standalone || xc1dePort) && settingsFile[0]) {
-        const auto previousSetting = GetPrivateProfileIntW(L"Controls", L"BumperArts", 0, settingsFile);
-        iniQuickArts = GetPrivateProfileIntW(L"Controls", L"DpadArts", previousSetting, settingsFile) == 1;
     }
     const auto active = ProfileFeatures();
     SetFeatures(active);

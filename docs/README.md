@@ -26,16 +26,6 @@ To upgrade, run the new installer with the game closed. For Monado Next, select 
 | Unlock and move | **F9**, then the arrow keys | Hold **L3 + R3**, then use the **D-pad** |
 | Lock and keep position | **F9** | **B / Cancel** |
 
-### Experimental Quick Arts
-
-In Monado Next, enable **Quick Arts** under **F1 → Cheats**. In XC1DE NS2 Recomp, add `DpadArts=1` under `[Controls]` in `xeno-dps.ini` with the game closed. Quick Arts becomes available as soon as the regular battle palette opens after **Engage**.
-
-- Tap **D-pad Left** or **Right** to move the Art cursor one slot on release. **L** and **R** (**LB** and **RB** on Xbox) cycle targets normally.
-- Hold **D-pad Left** or **Right** to see a separate prompt above each Art on that side. Press the displayed button to use the corresponding Art. Releasing a hold without using an Art leaves the cursor in place. Prompts use the controller style and button mappings from the recomp's `controls.ini` at launch.
-- The prompts use local game artwork and fall back to text if that artwork is unavailable. Set an explicit controller style in XC1DE NS2 Recomp if its automatic device selection differs from the overlay.
-- Use the normal palette controls for the Talent Art. The shortcuts give priority to **ZL**, **ZR**, and D-pad Up and Down, and are limited to the regular combat palette.
-- Turn off **Quick Arts** in Monado Next, or set `DpadArts=0` in XC1DE NS2 Recomp with the game closed, to restore stock D-pad behavior.
-
 ### Experimental two-diamond Arts palette
 
 To try the two-diamond layout, set `DiamondArts=1` under `[Controls]` in `monado-dps.ini` for Monado Next or `xeno-dps.ini` for XC1DE NS2 Recomp, then launch the game. The eight regular Arts form two diamonds around the Talent Art, including when the regular palette appears during a Chain Attack. Quick Arts prompts follow the new positions during regular combat. Use the game's standard Art selection controls during Chain Attacks. Set `DiamondArts=0` and relaunch to return to the horizontal row.
@@ -50,7 +40,7 @@ DirectArts=1
 DiamondArts=1
 ```
 
-On Monado Next, also enable **Quick Arts** under **F1 → Cheats**. XC1DE enables the shortcuts from `DirectArts=1` alone. Direct mode takes precedence over the D-pad hold shortcuts. It defaults to the diamond layout when `DiamondArts` is omitted; an explicit `DiamondArts=0` keeps the row.
+On Monado Next, also enable **Quick Arts** under **F1 → Cheats**. XC1DE enables the shortcuts from `DirectArts=1` alone. Direct controls are the only shortcut mode on this branch and default on. The diamond layout also defaults on when `DiamondArts` is omitted; an explicit `DiamondArts=0` keeps the row.
 
 | Position in diamond | Left diamond | Right diamond (Switch / Xbox) |
 |---|---|---|
@@ -67,9 +57,9 @@ A press selects its slot and submits one confirm through XC1's existing palette 
 
 Hold **LT+RT / ZL+ZR** during regular combat to focus the central Talent Art without activating it and temporarily use stock palette controls. While held, use **Up/Down** to select a center action and **A** to confirm, using your stock controller mapping. The chord takes ownership even after LT locks the palette for its camera menu or RT opens party commands, and masks the triggers so stock modifier menus stay closed. It remains a stock-control bypass until both triggers are released; held action buttons must be released before becoming direct Arts again. Either trigger alone retains the previous stock-control bypass behavior. Target cycling with **L/R** stays native.
 
-Regular Art shortcuts are available in the engaged/approaching phase even when a secondary center action is selected; native target/range/cooldown validation still decides execution. Quest-result popups automatically release all shortcut buttons and hide the overlay/prompts while opening, visible, or closing, then restore direct controls.
+Regular Art shortcuts become available when native Engage sets the player battle-focus flag, including the approach before the first attack and while a secondary center action is selected; native target/range/cooldown validation still decides execution. Quest-result popups automatically release all shortcut buttons and hide the overlay/prompts while opening, visible, or closing, then restore direct controls.
 
-Talent/Monado execution and selection use the native palette through the held chord. Chain Attacks, visions, and Future Connected retain the existing implementation's restrictions. Timing circles, visible ally B prompts, and quest-result popups have the input guards described above. **Runtime validation of contextual prompt priority and all characters is still required.** Set `DirectArts=0` and relaunch to return to the existing controls (`DpadArts` determines whether hold shortcuts remain enabled). Set `DiamondArts=0` as well to restore the row.
+Talent/Monado execution and selection use the native palette through the held chord. Chain Attacks, visions, and Future Connected retain the existing implementation's restrictions. Timing circles, visible ally B prompts, and quest-result popups have the input guards described above. **Runtime validation of contextual prompt priority and all characters is still required.** Set `DirectArts=0` and relaunch to restore stock input. Set `DiamondArts=0` as well to restore the row.
 
 See [the XC3 comparison and validation notes](direct-arts.md) for the implementation scope and remaining checks.
 

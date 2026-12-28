@@ -17,6 +17,35 @@ int main() {
         faces.labels = style == ArtPromptStyle::PlayStation ? std::array<std::wstring,4>{L"△",L"□",L"○",L"×"} :
             std::array<std::wstring,4>{L"X",L"Y",L"A",L"B"};
         ArtHintSettings directions; directions.style = style; directions.labels = {L"←",L"↑",L"↓",L"→"};
+        const auto dpad = LoadArtGlyphs(directions, true);
+        // Identify the largest bright connected dot, independent of shadow padding.
+        for (int i = 0; i < 4; ++i) {
+            const auto& g = dpad[i];
+            std::vector<bool> seen(g.pixels.size());
+            size_t largest = 0, second = 0; double cx = 0, cy = 0;
+            const auto bright = [&](int n) { const auto p=g.pixels[n]; return (p>>24)>200 &&
+                ((p>>16)&255)+((p>>8)&255)+(p&255)>600; };
+            for (int start=0;start<int(g.pixels.size());++start) {
+                if (seen[start] || !bright(start)) continue;
+                std::vector<int> work{start}; seen[start]=true; size_t count=0; double xsum=0,ysum=0;
+                while (!work.empty()) {
+                    const auto n=work.back();work.pop_back();const int x=n%g.side,y=n/g.side;
+                    ++count;xsum+=x;ysum+=y;
+                    for (const POINT delta : {POINT{-1,0},POINT{1,0},POINT{0,-1},POINT{0,1}}) {
+                        const int xx=x+delta.x,yy=y+delta.y;
+                        if(xx<0||yy<0||xx>=g.side||yy>=g.side)continue;
+                        const int next=yy*g.side+xx;
+                        if(!seen[next]&&bright(next)){seen[next]=true;work.push_back(next);}
+                    }
+                }
+                if(count>largest){second=largest;largest=count;cx=xsum/count;cy=ysum/count;}
+                else second=(std::max)(second,count);
+            }
+            assert(largest > 20 && second*10 < largest*9); // Reject combined-direction glyphs.
+            const double mid=(g.side-1)/2.0;
+            assert(i==0 ? cx<mid-g.side/6 : i==1 ? cy<mid-g.side/6 :
+                i==2 ? cy>mid+g.side/6 : cx>mid+g.side/6);
+        }
         for (const auto& glyphs : {LoadArtGlyphs(faces), LoadArtGlyphs(directions, true)}) {
             for (const auto& glyph : glyphs) {
                 assert(glyph.side > 16 && glyph.side <= 96 && glyph.pixels.size() == size_t(glyph.side * glyph.side));
@@ -27,6 +56,6 @@ int main() {
             for (size_t i=0;i<4;++i) for(size_t j=i+1;j<4;++j) assert(glyphs[i].pixels != glyphs[j].pixels);
         }
     }
-    assert(!HasArtGlyphs(ReadArtAtlas(L"missing-local-atlas.wilay", {24,27,26,25})));
+    assert(!HasArtGlyphs(ReadArtAtlas(L"missing-local-atlas.wilay", {24,22,23,25})));
     std::puts("PASS: installed native face and D-pad glyphs decode, trim, retain transparency and remain distinct for all controller styles");
 }

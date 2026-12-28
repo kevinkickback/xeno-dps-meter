@@ -67,6 +67,11 @@ for address, call in (
     entry = f'void f_{0x7100000000 + address:x}(Ctx *__restrict c) {{'
     CONTEXT_INPUT_EDITS[entry] = entry + '\n  ' + call
 GUEST_SIGNATURES = {
+    # Native world-module resolver and Engage/Disengage focus flag.
+    0x61cc30: '080040f9a92d00f0080140f9083d43f929f541f9290180b9089948f9007969f8c0035fd6',
+    0x59b628: 'c8d247b93405003608010032e0030091c8d207b9c9040294',
+    0x59b6d0: '08791f12e0030091c8d207b9a1040294',
+
     # Native camera modifier input-lock setter, reached only from 161F08.
     0x2d1a70: '085440b93f0000728900805229119f1a08791d120801092a085400b9c0035fd6',
 
