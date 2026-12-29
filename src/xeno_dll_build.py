@@ -36,7 +36,7 @@ def build_dll(target, zig, include, output, build_directory=None):
     build_header.write_text(f'#define XENO_PAYLOAD_ID "{identity}"\n')
     pending = output.with_name(output.stem + '.pending.dll')
     env = os.environ.copy()
-    env['ZIG_GLOBAL_CACHE_DIR'] = str(build_directory / 'zig-global')
+    env.setdefault('ZIG_GLOBAL_CACHE_DIR', str(build_directory / 'zig-global'))
     env['ZIG_LOCAL_CACHE_DIR'] = str(build_directory / 'zig-local')
     command = [str(zig), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++20', '-O1', '-shared',
         '-fno-exceptions', '-fno-rtti', '-Wl,--strip-debug',

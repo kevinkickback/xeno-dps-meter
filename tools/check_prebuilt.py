@@ -44,6 +44,8 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
 import xeno_dll
+import xeno_dps_signatures
+assert 'nxrecomp' not in sys.modules, 'Signature metadata eagerly imported the game lifter'
 runtime, include, output = map(Path, sys.argv[1:])
 package = runtime.parents[1]
 with patch('subprocess.run', side_effect=AssertionError('Installer attempted compilation')):

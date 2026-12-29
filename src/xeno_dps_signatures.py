@@ -3,8 +3,6 @@
 
 from struct import unpack_from
 
-from nxrecomp.nso import nso_info
-
 BUILD_ID = "bb7b2f62784f5faa1282aa5f5c61ef168763dcd7000000000000000000000000"
 GUEST_SIGNATURES = {
     # Native world-module resolver and Engage/Disengage focus flag.
@@ -145,6 +143,8 @@ GUEST_SIGNATURES = {
 
 
 def verify_main(path, overrides=None):
+    from nxrecomp.nso import nso_info
+
     info = nso_info(path.read_bytes())
     if info["build_id"] != BUILD_ID or not all(segment["sha_ok"] for segment in info["segments"]):
         raise ValueError(f"Unsupported or invalid XCDE 2.0.0 main NSO: {path}")

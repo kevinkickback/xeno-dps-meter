@@ -49,9 +49,9 @@ def main():
         # Exercise both production DLL interfaces without starting either game.
         query = ROOT / 'obj/release/query.exe'
         env = os.environ.copy()
-        env['ZIG_GLOBAL_CACHE_DIR'] = str(ROOT / 'obj/release/query-global')
+        env.setdefault('ZIG_GLOBAL_CACHE_DIR', str(ROOT / 'obj/release/query-global'))
         env['ZIG_LOCAL_CACHE_DIR'] = str(ROOT / 'obj/release/query-local')
-        subprocess.run([str(zig), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++20', '-O1',
+        subprocess.run([str(zig), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++20', '-O1', '-fno-exceptions', '-fno-rtti',
                         '-I' + str(include), str(ROOT / 'tests/dll-query-check.cpp'), '-o', str(query)], check=True, env=env)
         for target in ('Monado', 'Recomp'):
             subprocess.run([str(query), str((args.output / target / DLL_NAME).resolve()), target], check=True)
