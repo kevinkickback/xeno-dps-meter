@@ -1,0 +1,7 @@
+target-version = "py312"
+cache-dir = "obj/ruff-cache"
+extend-exclude = ["src/third_party"]
+
+[lint]
+# Correctness checks only; no formatting or broad style cleanup.
+select = ["E9", "F63", "F7", "F82", "F811"]

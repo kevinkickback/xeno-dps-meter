@@ -14,8 +14,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../Progress.ps1')
-$release = '0.4.0'
-$payloadRevision = 9
+$projectRoot = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
+$versionFile = Join-Path $projectRoot 'VERSION'
+if (!(Test-Path -LiteralPath $versionFile)) { $versionFile = Join-Path $projectRoot 'installer/VERSION' }
+$release = [IO.File]::ReadAllText($versionFile).Trim()
+$payloadRevision = 10
 $launcherSettings = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Monado Next/launcher.json'
 if (Test-Path -LiteralPath $launcherSettings -PathType Leaf) {
     $launcherSettings = Get-Content -LiteralPath $launcherSettings -Raw | ConvertFrom-Json
@@ -66,7 +69,6 @@ $state = Join-Path $install 'xeno'
 $manifest = Join-Path $state 'installation.json'
 $original = Join-Path $state 'xcde.original.exe'
 $originalMarker = Join-Path $state 'sites-exe.original.sha256'
-$projectRoot = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $cheat = Join-Path $PSScriptRoot 'BB7B2F62784F5FAA.txt'
 $packageName = 'Xeno Combat Tools'
 $legacyName = 'Party DPS'

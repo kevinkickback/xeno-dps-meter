@@ -100,6 +100,8 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)', args.version):
         parser.error('--version must use MAJOR.MINOR.PATCH')
+    if args.version != (ROOT / 'VERSION').read_text(encoding='utf-8').strip():
+        parser.error('--version must match VERSION')
     destination = args.output or ROOT / 'dist' / f'Xeno-Combat-Tools-{args.version}.zip'
     contents = {'README.md': README.format(version=args.version).encode('utf-8')}
     contents['installer/licenses/SOURCE.txt'] = (
@@ -113,6 +115,7 @@ def main():
         contents[name] = path.read_bytes()
     for name in FILES: add(name, ROOT / name)
     for name in SUPPORT: add('installer/runtime/' + name, ROOT / 'src' / name)
+    add('installer/VERSION', ROOT / 'VERSION')
     add('installer/licenses/LICENSE', ROOT / 'LICENSE')
     for library in ('monado', 'nxrt', 'nxrecomp'):
         add(f'installer/licenses/{library}.md', ROOT / f'src/third_party/{library}/NOTICE.md')

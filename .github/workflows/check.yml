@@ -1,37 +1,71 @@
-name: Pull request checks
+name: Build and checks
 
 on:
   pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    outputs:
+      archive:
+        description: Validated release ZIP filename
+        value: ${{ jobs.windows-package.outputs.archive }}
 
 permissions:
   contents: read
 
 jobs:
   windows-package:
-    name: Windows package and installer syntax
+    name: Lint, build and test Windows package
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    outputs:
+      archive: ${{ steps.package.outputs.name }}
     steps:
-      - name: Check out the proposed change
+      - name: Check out the source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and test the source ZIP
+      - name: Install pinned build and lint tools
+        shell: pwsh
+        run: ./.github/scripts/setup-tools.ps1
+      - name: Lint Python, workflows and Windows PowerShell
+        shell: powershell
+        run: ./tools/lint.ps1 -Actionlint $env:ACTIONLINT_EXE
+      - name: Build and check both release DLLs
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Release tag does not match VERSION' }
+          python tools/build_release.py --version $version --zig $env:ZIG_EXE
+          if ($LASTEXITCODE) { throw 'Release DLL build failed' }
+      - name: Check extracted package and installer behavior
         shell: powershell
         run: |
-          $archive = python tools/package.py --version 0.0.0
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/check_prebuilt.py
+          if ($LASTEXITCODE) { throw 'Binary package checks failed' }
+          python tools/check_installer_files.py
+          if ($LASTEXITCODE) { throw 'Installer file checks failed' }
+          ./tools/check_installer_ui.ps1
+          ./tools/check_monado_uninstall.ps1 -Python (Get-Command python).Source
+      - name: Package and verify the release ZIP
+        id: package
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $archive = python tools/package.py --version $version
+          if ($LASTEXITCODE) { throw 'Packaging failed' }
           python -m zipfile -t $archive
-          exit $LASTEXITCODE
-      - name: Parse the Windows PowerShell installers
-        shell: powershell
-        run: |
-          foreach ($script in Get-ChildItem installer -Recurse -Filter '*.ps1') {
-            $tokens = $null
-            $errors = $null
-            $null = [Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors)
-            if ($errors) {
-              $errors | Out-String | Write-Error
-              exit 1
-            }
-          }
+          if ($LASTEXITCODE) { throw 'ZIP check failed' }
+          $name = Split-Path -Leaf $archive
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$archive.sha256", "$hash  $name`n")
+          "name=$name" >> $env:GITHUB_OUTPUT
+      - name: Save the validated ZIP and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xeno-package
+          path: |
+            dist/${{ steps.package.outputs.name }}
+            dist/${{ steps.package.outputs.name }}.sha256
+          if-no-files-found: error
+          retention-days: 3

@@ -29,6 +29,8 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)', args.version):
         parser.error('--version must use MAJOR.MINOR.PATCH')
+    if args.version != (ROOT / 'VERSION').read_text(encoding='utf-8').strip():
+        parser.error('--version must match VERSION')
     zig = args.zig.resolve(strict=True)
     include = ROOT / 'src/third_party/nxrecomp/include'
     compiler = subprocess.check_output([str(zig), 'version'], text=True).strip()

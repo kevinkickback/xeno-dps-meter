@@ -62,9 +62,9 @@ python tools/check_dll.py --install <recomp-folder>
 python tools/check_dll_installer.py --install <recomp-folder>
 python tools/check_installer_files.py
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/check_installer_ui.ps1
-python tools/build_release.py --zig <zig-executable> --version 0.0.0
+python tools/build_release.py --zig <zig-executable> --version <version>
 python tools/check_prebuilt.py
-python tools/package.py --version 0.0.0
+python tools/package.py --version <version>
 ```
 
 The checks cover input/context guards, layout, damage, actual glyphs, payload registries for both targets, instruction/import contracts, stock-first loader dispatch, ABI and checksum rejection, DLL replacement with an unchanged host, and scoped migration/rollback. Game code and native assets stay local. Only the mod DLLs are released; this Win32 UI and the supported packages target Windows x64. Building release DLLs does not require game code or assets.
@@ -80,3 +80,7 @@ Control-test glyph extraction runs in a short-lived subprocess so the runtime an
 Recomp installer builds retain their local hook compiler cache under `obj/recomp` beside the extracted installer, matching Monado's cache lifetime. Release DLLs are prebuilt; developer DLL caches also live here in source checkouts. Cached hook objects are checked against source, generated and runtime headers, compiler, flags, and object hashes. Removal cleans the game directory without deleting this rebuildable source-side cache. Normal launcher rebuilds without the installer use the existing game-local cache.
 
 The shared keyboard/mouse painter is a C++ adaptation of Monado's native keycap and mouse vectors, checked pixel-for-pixel against the vendored painter, including the corrected C/G stroke paths. It renders arbitrary remapped labels during play without an external process. Controller badge checks compare the visible face and D-pad bounds at 720p and 1440p.
+
+Release versions come from `VERSION`; build/package arguments and release tags must match it. Both pull requests and pushes to main run the same Windows build/check workflow used by tagged releases. Release ZIPs are uploaded only after those checks pass.
+
+For local lint checks, install `.github/requirements-lint.txt` in a development environment, install actionlint 1.7.12, and run `powershell -NoProfile -File tools/lint.ps1`. Ruff checks Python correctness without formatting rules; actionlint validates GitHub workflows, and the Windows PowerShell parser checks installer/test scripts. Vendored code is excluded from Python lint. These are developer tools, not mod installer prerequisites.

@@ -8,60 +8,35 @@ on:
 permissions: {}
 
 jobs:
+  checks:
+    uses: ./.github/workflows/check.yml
+    permissions:
+      contents: read
   release:
+    needs: checks
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
-      - name: Check out the tagged source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download the validated ZIP and checksum
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-      - name: Install pinned Zig compiler
-        shell: pwsh
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'zig.zip'
-          Invoke-WebRequest 'https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip' -OutFile $archive
-          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e') { throw 'Zig checksum mismatch' }
-          Expand-Archive $archive -DestinationPath (Join-Path $env:RUNNER_TEMP 'zig')
-      - name: Build and check both release DLLs
-        shell: pwsh
-        run: |
-          $version = $env:GITHUB_REF_NAME.Substring(1)
-          python tools/build_release.py --version $version --zig "$env:RUNNER_TEMP/zig/zig-x86_64-windows-0.17.1/zig.exe"
-          if ($LASTEXITCODE) { throw 'Release DLL build failed' }
-      - name: Check installer package handling
-        shell: pwsh
-        run: |
-          python tools/check_prebuilt.py
-          if ($LASTEXITCODE) { throw 'Prebuilt checks failed' }
-      - name: Package and check the ZIP
-        id: package
-        shell: pwsh
-        run: |
-          $version = $env:GITHUB_REF_NAME.Substring(1)
-          $archive = python tools/package.py --version $version
-          if ($LASTEXITCODE) { throw 'Packaging failed' }
-          python -m zipfile -t $archive
-          if ($LASTEXITCODE) { throw 'ZIP check failed' }
-          $name = Split-Path -Leaf $archive
-          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          [IO.File]::WriteAllText("$archive.sha256", "$hash  $name`n")
-          "name=$name" >> $env:GITHUB_OUTPUT
+          name: xeno-package
+          path: dist
       - name: Attest build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: dist/${{ steps.package.outputs.name }}
+          subject-path: dist/${{ needs.checks.outputs.archive }}
           create-storage-record: false
       - name: Create a draft with the ZIP and checksum
         working-directory: dist
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          ARCHIVE: ${{ steps.package.outputs.name }}
+          ARCHIVE: ${{ needs.checks.outputs.archive }}
         run: |
           sha256sum --check "$ARCHIVE.sha256"
           gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
@@ -69,16 +44,9 @@ jobs:
             --title "Xeno Combat Tools $GITHUB_REF_NAME" --notes-file - <<'EOF'
           Supports Monado Next 0.1.7 and XC1DE NS2 Recomp 0.0.4.
 
-          ## ✨ Quick Arts
+          ## 📦 Installer update
 
-          Execute Arts directly instead of scrolling through the hotbar/palette. Supports controller and keyboard icons. Hold **LT + RT / ZL + ZR / L2 + R2** to access Talent Art options.
-
-          ## 🎮 Shortcut changes
-
-          | Shortcut | Before | v0.4.0 |
-          |---|---|---|
-          | Show/hide meter | F8 | **Shift + F2** |
-          | Unlock/lock meter movement | F9 | **Ctrl + F2** |
-          | Quick Arts (keyboard) | New | **F2** |
-          | Quick Arts (controller) | New | Hold **Select / View / −**, then click **R3** |
+          - Prebuilt DLLs for both recomps reduce installation time.
+          - Smaller ZIP with installers and a concise setup/controls README.
+          - Added automated lint, installer and package checks.
           EOF
