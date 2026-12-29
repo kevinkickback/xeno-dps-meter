@@ -4,9 +4,14 @@ $ErrorActionPreference = 'Stop'
 function Expand-PinnedTool([string]$Url, [string]$Checksum, [string]$Name) {
     $archive = Join-Path $env:RUNNER_TEMP "$Name.zip"
     $directory = Join-Path $env:RUNNER_TEMP $Name
-    Invoke-WebRequest $Url -OutFile $archive -UseBasicParsing
+    Write-Host "Downloading $Name"
+    & curl.exe --fail --location --retry 2 --connect-timeout 20 --max-time 120 --output $archive $Url
+    if ($LASTEXITCODE) { throw "$Name download failed" }
     if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Checksum) { throw "$Name checksum mismatch" }
-    Expand-Archive $archive -DestinationPath $directory
+    Write-Host "Extracting verified $Name archive"
+    $null = New-Item -ItemType Directory -Path $directory
+    & tar.exe -xf $archive -C $directory
+    if ($LASTEXITCODE) { throw "$Name extraction failed" }
     return $directory
 }
 $zig = Expand-PinnedTool 'https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip' 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e' 'zig'
