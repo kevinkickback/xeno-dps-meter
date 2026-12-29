@@ -25,7 +25,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install pinned build and lint tools
+      - name: Install signed Zig compiler from available mirrors
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: '0.17.1'
+      - name: Install pinned lint tools
         shell: pwsh
         run: ./.github/scripts/setup-tools.ps1
       - name: Lint Python, workflows and Windows PowerShell
@@ -36,7 +40,7 @@ jobs:
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Release tag does not match VERSION' }
-          python tools/build_release.py --version $version --zig $env:ZIG_EXE
+          python tools/build_release.py --version $version --zig (Get-Command zig).Source
           if ($LASTEXITCODE) { throw 'Release DLL build failed' }
       - name: Check extracted package and installer behavior
         shell: powershell

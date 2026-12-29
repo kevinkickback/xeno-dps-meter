@@ -19,7 +19,7 @@ python tools/check_prebuilt.py
 python tools/package.py --version <version>
 ```
 
-The builder uses the vendored open-source nxrecomp headers, builds Windows x64 DLLs and checks both query interfaces on Windows. Packaging refuses stale source fingerprints, mismatched versions and invalid DLLs. CI pins the compiler download/checksum, builds on Windows and retains ZIP checksum/provenance. The installer validates each manifest against the selected target, the local context header, loader/hook contract, exports and DLL checksum. These are integrity/compatibility checks, not a publisher signature.
+The builder uses the vendored open-source nxrecomp headers, builds Windows x64 DLLs and checks both query interfaces on Windows. Packaging refuses stale source fingerprints, mismatched versions and invalid DLLs. CI pins the compiler version/setup action, verifies its upstream signature through mirror-aware setup, builds on Windows and retains ZIP checksum/provenance. The installer validates each manifest against the selected target, the local context header, loader/hook contract, exports and DLL checksum. These are integrity/compatibility checks, not a publisher signature.
 
 The ZIP root contains the two CMD files, README.md and installer/. Minimal loader code lives in installer/runtime/ because fresh installations must still relink the game-side hooks; the payload implementation is absent. Corresponding source remains available in the tagged GitHub Source code download. Licenses/notices are under installer/licenses/.
 
