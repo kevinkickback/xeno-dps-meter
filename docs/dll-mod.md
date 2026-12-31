@@ -38,7 +38,7 @@ The build helper merges 34 declared sites per target into nxrecomp's standard ca
 
 The versioned C API validates the target, context layout and hook contract; no C++ containers or allocation ownership cross the boundary. Stock handled entry/mid hooks stop the chain. Recomp observes finalized damage at `main+0x4FE47C` / `0x4FC8C4`; Monado uses `0x4FE470` / `0x4FC8A4`, after built-in cheat handlers.
 
-The DLL exports only `XenoCombatQueryV1`. The loader uses an explicit path beside the executable, restricted dependency search, an installer-written SHA-256 pin, and mapped API/function checks. It keeps the DLL loaded until exit. The pin catches corruption or an unrecorded replacement; it is not a signature or sandbox. Missing or incompatible payloads retain stock behavior and report to `xeno-loader-status.tsv`. No injection, service, autostart entry or antivirus exclusion is installed. Unsigned builds can still receive antivirus or SmartScreen warnings.
+The DLL exports only `XenoCombatQueryV1`. The loader uses an explicit path beside the executable, restricted dependency search, an installer-written SHA-256 pin, and mapped API/function checks. It keeps the DLL loaded until exit. The pin catches corruption or an unrecorded replacement; it is not a signature or sandbox. Missing or incompatible payloads retain stock behavior. No injection, service, autostart entry or antivirus exclusion is installed. Unsigned builds can still receive antivirus or SmartScreen warnings.
 
 The `legacy_native_link.txt` and `legacy_owned.json` installer data exist only to recognize and safely remove old installations. They do not provide an executable-linked build mode.
 

@@ -23,7 +23,6 @@ void StartPayload() {
         ExitProcess(ERROR_BAD_ENVIRONMENT);
     }
     payloadStarted = true;
-    Status("hook-system", "native-sites; stock-first");
     MonadoDpsStart();
 }
 const XenoModApi payloadApi{sizeof(XenoModApi), XenoPluginAbi, StartPayload,

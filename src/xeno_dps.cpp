@@ -57,7 +57,6 @@ struct CompanionCooldowns {
     ULONGLONG sampledAt = 0;
     uint16_t character = 0;
     std::array<ComboCooldown, 3> combos{};
-    std::array<uint16_t, 9> equippedArts{};
 };
 
 using CooldownRows = std::array<CompanionCooldowns, 2>;
@@ -97,7 +96,6 @@ Meter meter{};
 std::array<wchar_t, 96> selectedEnemyName{};
 uint64_t selectedEnemyWorld = 0;
 thread_local bool readingEnemyName = false;
-bool trace = false;
 HWND gameWindow = nullptr;
 POINT panelPosition{DefaultX, DefaultY};
 bool unlocked = false;
@@ -117,28 +115,14 @@ std::atomic<bool> quickPadShortcutAvailable{true};
 std::atomic<unsigned> quickToggleRequests{0};
 std::filesystem::path profileMods;
 std::atomic<unsigned> features{0};
-const char* ProfileStatus(unsigned active) {
-    switch (active) {
-    case DamageFeature: return "dps";
-    case CooldownFeature: return "cooldowns";
-    case PanelFeatures: return "dps-and-cooldowns";
-    case QuickArtsFeature: return "quick-arts";
-    case DamageFeature | QuickArtsFeature: return "dps-and-quick-arts";
-    case CooldownFeature | QuickArtsFeature: return "cooldowns-and-quick-arts";
-    case PanelFeatures | QuickArtsFeature: return "all-features";
-    default: return "disabled";
-    }
-}
 std::atomic<uint64_t> observedWorld{0};
 std::atomic<uint64_t> lastDamageWorld{0};
 bool standalone = false;
 constexpr auto MeterSettings = L"xeno.ini";
 #ifdef XENO_DPS_XC1DE
 constexpr bool xc1dePort = true;
-constexpr auto StatusLog = "xeno-dps-status.tsv";
 #else
 constexpr bool xc1dePort = false;
-constexpr auto StatusLog = "monado-dps-status.tsv";
 #endif
 
 std::wstring Environment(const wchar_t* key) {
@@ -426,25 +410,6 @@ ControllerInput TakeControllerInput(bool allowed, bool cancel, ULONGLONG now) {
     return result;
 }
 
-void Trace(const char* type, uint64_t first = 0, uint64_t second = 0, uint64_t value = 0) {
-    if (!trace) return;
-    if (auto* log = std::fopen("monado-dps-trace.tsv", "a")) {
-        std::fprintf(log, "%llu\t%s\t%llx\t%llx\t%llu\n",
-            static_cast<unsigned long long>(GetTickCount64()), type,
-            static_cast<unsigned long long>(first), static_cast<unsigned long long>(second),
-            static_cast<unsigned long long>(value));
-        std::fclose(log);
-    }
-}
-
-void Status(const char* event, const char* detail) {
-    if (standalone) return;
-    if (auto* log = std::fopen(StatusLog, "a")) {
-        std::fprintf(log, "%llu\t%s\t%s\n", static_cast<unsigned long long>(GetTickCount64()), event, detail);
-        std::fclose(log);
-    }
-}
-
 void Start(ULONGLONG now) {
     meter.started = now;
     meter.ended = 0;
@@ -455,14 +420,12 @@ void Start(ULONGLONG now) {
         meter.enemyName = selectedEnemyName;
     meter.actorCount = 0;
     meter.actors = {};
-    Trace("start");
 }
 
 void Finish(ULONGLONG now) {
     if (!meter.active) return;
     meter.ended = now;
     meter.active = false;
-    Trace("end", 0, 0, meter.actorCount);
 }
 
 template<typename T>
@@ -620,6 +583,15 @@ enum class HudState { Waiting, Gameplay, Menu, Event };
 
 std::atomic<unsigned> trialShops{0};
 
+bool NativeModalPrompt(uint64_t world) {
+    // 1EA4A0/1EA520 read/write the UI owner's per-window flags. System
+    // dialogs (36A0DC) own group 0; tutorial details (3DA078) and tips
+    // (324AB4) own group 17. These windows need not start a screen sequence.
+    const auto menu = WorldModule(world, 0x7100BD34E0ULL);
+    const auto owner = Guest<uint64_t>(menu + 0x40);
+    return owner && ((Guest<uint32_t>(owner + 0x10) | Guest<uint32_t>(owner + 0x10 + 17 * 4)) & 1);
+}
+
 bool NativeLoadingIndicator(uint64_t world) {
     // The world transition controller at +0x7c0 sets bit 6 of +0x7e0
     // when it starts loading_mc. The separate save indicator uses bit 7.
@@ -668,33 +640,30 @@ HudState ScreenSequence(uint64_t world) {
     return state;
 }
 
-HudState ReadHudState(bool hideDuringEvents, const char** detail = nullptr) {
-    const auto report = [detail](HudState state, const char* reason) {
-        if (detail) *detail = reason;
-        return state;
-    };
+HudState ReadHudState(bool hideDuringEvents) {
     // The lifted accessor publishes the world it actually reads from the
     // active game context. Damage dispatch also supplies a verified world.
     const auto currentWorld = observedWorld.load(std::memory_order_relaxed);
     const auto damageWorld = lastDamageWorld.load(std::memory_order_relaxed);
     const auto world = currentWorld ? currentWorld : damageWorld;
-    if (!world) return report(HudState::Waiting, "no-world");
-    if (NativeLoadingIndicator(world)) return report(HudState::Waiting, "loading-indicator");
-    if (FullscreenFade(world)) return report(HudState::Waiting, "fullscreen-fade");
+    if (!world) return HudState::Waiting;
+    if (NativeLoadingIndicator(world)) return HudState::Waiting;
+    if (FullscreenFade(world)) return HudState::Waiting;
     const auto flags = Guest<uint64_t>(world + 0x210);
     // The field HUD and BGM both test FullscreenMenu at bit 35.
     constexpr uint64_t fullscreenMenu = 1ULL << 35;
     // isEvent, realtime-event, and talk-event predicates.
     constexpr uint64_t eventFlags = (1ULL << 17) | (1ULL << 18) | (1ULL << 23) | (1ULL << 25);
     const auto sequence = ScreenSequence(world);
-    if (sequence == HudState::Waiting) return report(sequence, "title-or-loading");
-    if (NativeQuestPrompt()) return report(HudState::Menu, "quest-result");
-    if (trialShops.load(std::memory_order_relaxed)) return report(HudState::Menu, "trial-shop");
+    if (sequence == HudState::Waiting) return sequence;
+    if (NativeQuestPrompt()) return HudState::Menu;
+    if (NativeModalPrompt(world)) return HudState::Menu;
+    if (trialShops.load(std::memory_order_relaxed)) return HudState::Menu;
     if (!HasActiveParty(world) && damageWorld != world)
-        return report(HudState::Waiting, "no-party");
-    if ((flags & fullscreenMenu) || sequence == HudState::Menu) return report(HudState::Menu, "fullscreen-menu");
-    if (hideDuringEvents && (flags & eventFlags)) return report(HudState::Event, "scripted-event");
-    return report(HudState::Gameplay, "gameplay");
+        return HudState::Waiting;
+    if ((flags & fullscreenMenu) || sequence == HudState::Menu) return HudState::Menu;
+    if (hideDuringEvents && (flags & eventFlags)) return HudState::Event;
+    return HudState::Gameplay;
 }
 
 bool NativeBattleFocus() {
@@ -738,7 +707,13 @@ uint64_t LiveDirectPalette() {
 }
 
 bool NativeTimingCircle() {
-    return nativeQteOwner.load(std::memory_order_relaxed) != 0;
+    const auto owner = nativeQteOwner.load(std::memory_order_relaxed);
+    // The view remains visible throughout the success/failure animation.
+    // Only its registered B-input listener owns input: 2E8908 links the
+    // node at model+D8; 2E8A54/2E8ACC unlink it on timeout or a press.
+    // 604E90 restores both links to the node itself before result playback.
+    const auto next = owner ? Guest<uint64_t>(owner + 0xe0) : 0;
+    return next && next != owner + 0xd8;
 }
 
 bool NativeAllyInteraction() {
@@ -1792,7 +1767,7 @@ uint64_t ArtHintBank(ULONGLONG now) {
         }
     }
     ReleaseSRWLockShared(&controllerLock);
-    return NativeTimingCircle() || NativeQuestPrompt() ? 0 : bank;
+    return NativeTimingCircle() || NativeQuestPrompt() || ReadHudState(true) != HudState::Gameplay ? 0 : bank;
 }
 
 uint32_t RenderArtGlyphPixel(const ArtGlyph& glyph, int x, int y, int side, bool backing) {
@@ -1967,12 +1942,10 @@ bool ToggleQuickArts() {
     if (!quickArtsMasterEnabled.load(std::memory_order_relaxed) || !settingsFile[0]) return false;
     const bool next = !quickArtsRequested.load(std::memory_order_relaxed);
     if (!WritePrivateProfileStringW(L"Controls", L"QuickArts", next ? L"1" : L"0", settingsFile)) {
-        Status("quick-arts", "settings-write-failed");
         return false;
     }
     quickArtsRequested.store(next, std::memory_order_relaxed);
     SetFeatures(ProfileFeatures());
-    Status("quick-arts", next ? "enabled-by-shortcut" : "disabled-by-shortcut");
     return true;
 }
 
@@ -2001,8 +1974,6 @@ DWORD WINAPI HudThread(void*) {
     GetFullPathNameW(L"controls.ini", std::size(controlsFile), controlsFile, nullptr);
     bool quickKeyboardAvailable = QuickKeyboardAvailable(controlsFile);
     quickPadShortcutAvailable = QuickControllerAvailable(controlsFile);
-    if (!quickKeyboardAvailable) Status("quick-arts-key", "F2-conflict-disabled");
-    if (!quickPadShortcutAvailable) Status("quick-arts-pad", "native-overlay-conflict-disabled");
     ArtHintSettings artHintSettings{};
     ArtGlyphs artGlyphs{};
     bool artHintsLoaded = false;
@@ -2018,7 +1989,6 @@ DWORD WINAPI HudThread(void*) {
     bool quickHotkeysActive = false, quickRegistered = false;
     bool keyboardMove = false;
     HudState hudState = HudState::Waiting;
-    const char* lastHudReason = nullptr;
     ULONGLONG lastStateCheck = 0;
     ULONGLONG lastProfileCheck = 0;
     ULONGLONG lastPaint = 0;
@@ -2049,12 +2019,8 @@ DWORD WINAPI HudThread(void*) {
         if (now - lastProfileCheck >= 250) {
             lastProfileCheck = now;
             const bool keyboardAvailable = QuickKeyboardAvailable(controlsFile);
-            if (keyboardAvailable != quickKeyboardAvailable)
-                Status("quick-arts-key", keyboardAvailable ? "F2-available" : "F2-conflict-disabled");
             quickKeyboardAvailable = keyboardAvailable;
             const bool padAvailable = QuickControllerAvailable(controlsFile);
-            if (padAvailable != quickPadShortcutAvailable.load(std::memory_order_relaxed))
-                Status("quick-arts-pad", padAvailable ? "Select+R3-available" : "native-overlay-conflict-disabled");
             quickPadShortcutAvailable = padAvailable;
             quickArtsMasterEnabled = (ProfileMasterFeatures() & QuickArtsFeature) != 0;
             quickArtsRequested = GetPrivateProfileIntW(L"Controls", L"QuickArts", 1, settingsFile) == 1;
@@ -2062,7 +2028,6 @@ DWORD WINAPI HudThread(void*) {
             const auto previous = features.load(std::memory_order_relaxed);
             if (active != previous) {
                 SetFeatures(active);
-                Status("profile", ProfileStatus(active));
                 if ((active & PanelFeatures) && !(previous & PanelFeatures)) enabled = true;
                 if (!(active & PanelFeatures) || !(previous & PanelFeatures)) keyboardMove = unlocked = false;
             }
@@ -2072,7 +2037,6 @@ DWORD WINAPI HudThread(void*) {
             quickHotkeysActive = wantQuickHotkey;
             if (wantQuickHotkey) {
                 quickRegistered = RegisterHotKey(nullptr, QuickArtsHotkey, MOD_NOREPEAT, VK_F2);
-                if (!quickRegistered) Status("quick-arts-key", "F2-already-registered-disabled");
             } else {
                 if (quickRegistered) UnregisterHotKey(nullptr, QuickArtsHotkey);
                 quickRegistered = false;
@@ -2098,7 +2062,6 @@ DWORD WINAPI HudThread(void*) {
                 artGlyphs = LoadArtGlyphs(artHintSettings);
                 directionGlyphs = LoadArtGlyphs(directionHintSettings, true);
                 artHintsLoaded = true;
-                Status("art-prompts", HasArtGlyphs(artGlyphs) ? "game-art" : "text-fallback");
             }
         }
         const bool wantHotkeys = foreground && showPanel && quickKeyboardAvailable;
@@ -2107,8 +2070,6 @@ DWORD WINAPI HudThread(void*) {
             if (wantHotkeys) {
                 toggleRegistered = RegisterHotKey(nullptr, ToggleHotkey, MOD_NOREPEAT | MOD_SHIFT, VK_F2);
                 moveRegistered = RegisterHotKey(nullptr, MoveHotkey, MOD_NOREPEAT | MOD_CONTROL, VK_F2);
-                if (!toggleRegistered) Status("meter-key", "Shift+F2-already-registered-disabled");
-                if (!moveRegistered) Status("meter-key", "Ctrl+F2-already-registered-disabled");
             } else {
                 if (toggleRegistered) UnregisterHotKey(nullptr, ToggleHotkey);
                 if (moveRegistered) UnregisterHotKey(nullptr, MoveHotkey);
@@ -2134,8 +2095,6 @@ DWORD WINAPI HudThread(void*) {
                     0, 0, PanelWidth, PanelHeight(0, compact, false), gameWindow, nullptr, instance, nullptr);
                 if (hud) {
                     SetLayeredWindowAttributes(hud, 0, static_cast<BYTE>(opacity), LWA_ALPHA);
-                    Trace("hud");
-                    Status("window", "overlay-created");
                 }
             }
             if (!hud) {
@@ -2149,18 +2108,7 @@ DWORD WINAPI HudThread(void*) {
         const bool moveRequested = wantHotkeys && movePressed;
         if (now - lastStateCheck >= 100) {
             lastStateCheck = now;
-            const char* reason = nullptr;
-            const auto observed = ReadHudState(hideDuringEvents, &reason);
-            if (lastHudReason != reason) {
-                lastHudReason = reason;
-                Status("visibility", reason);
-            }
-            if (hudState != observed) {
-                if (hudState == HudState::Event) Trace("scene-end");
-                hudState = observed;
-                if (hudState == HudState::Event) Trace("scene-start");
-                Trace("hud-state", 0, 0, static_cast<unsigned>(hudState));
-            }
+            hudState = ReadHudState(hideDuringEvents);
         }
         const bool inGameplay = hudState == HudState::Gameplay;
         const bool inForegroundField = foreground && inGameplay && !IsIconic(gameWindow);
@@ -2261,28 +2209,12 @@ void MonadoDpsCompanionCooldowns(Ctx* context) {
     const auto arts = Guest<std::array<EquippedArt, 9>>(battle + 0x190 + bank * 0x480);
     const auto character = static_cast<uint16_t>(row);
     CompanionCooldowns sample{world, now, character, SummarizeComboArts(arts, ComboSetupActive(world, character))};
-    for (size_t i = 0; i < arts.size(); ++i) if (arts[i].equipped) sample.equippedArts[i] = arts[i].id;
-    if (std::none_of(sample.equippedArts.begin(), sample.equippedArts.end(), [](auto id) { return id != 0; })) return;
+    if (std::none_of(arts.begin(), arts.end(), [](const auto& art) { return art.equipped && art.id; })) return;
     AcquireSRWLockExclusive(&lock);
     auto& latest = latestCooldowns[slot];
     const bool publish = (features.load(std::memory_order_relaxed) & CooldownFeature) && now >= latest.sampledAt;
-    const bool changedPalette = publish &&
-        (latest.world != world || latest.character != row || latest.equippedArts != sample.equippedArts);
     if (publish) latest = sample;
     ReleaseSRWLockExclusive(&lock);
-    if (changedPalette) {
-        char details[384]{};
-        int written = std::snprintf(details, sizeof(details), "row=%u bank=%d break=%.1f topple=%.1f daze=%.1f arts=",
-            static_cast<unsigned>(row), bank, sample.combos[0].seconds, sample.combos[1].seconds, sample.combos[2].seconds);
-        for (size_t i = 0; i < arts.size() && written > 0 && written < static_cast<int>(sizeof(details)); ++i) {
-            const auto& art = arts[i];
-            if (!sample.equippedArts[i]) continue;
-            written += std::snprintf(details + written, sizeof(details) - written, " %u:%u:%.1f:%.1f:%u",
-                static_cast<unsigned>(art.id), static_cast<unsigned>(art.reaction), art.remaining, art.total,
-                static_cast<unsigned>(art.flags));
-        }
-        Status("ai-arts", details);
-    }
 }
 
 void MonadoDpsQte(Ctx* context, bool active) {
@@ -2307,6 +2239,7 @@ void MonadoDpsQteView(Ctx* context) {
     // The unique timing-circle view is embedded at model + 0x48. Observe its
     // real visibility setter too: successful and missed circles can finish
     // through the update state without calling the explicit hide routine.
+    // This publishes the owner lifetime; input ownership is checked separately.
     Ctx model = *context;
     model.x[0] -= 0x48;
     MonadoDpsQte(&model, context->x[1] != 0);
@@ -2354,7 +2287,10 @@ void MonadoDpsController(Ctx* context) {
     if (id > 7 && id != 0x20) return;
     if (!(Guest<uint32_t>(state + 0x20) & 1)) return;
     const auto buttons = Guest<uint64_t>(state + 8);
-    const bool fullHandoff = NativeTimingCircle() || NativeQuestPrompt();
+    // Check live ownership on the game thread. The overlay's cached field
+    // state can still be true on the first input sample of a modal window.
+    const bool fullHandoff = NativeTimingCircle() || NativeQuestPrompt() ||
+        ReadHudState(true) != HudState::Gameplay;
     const bool allyB = !fullHandoff && NativeAllyInteraction();
     auto filtered = buttons;
     AcquireSRWLockExclusive(&controllerLock);
@@ -2500,7 +2436,8 @@ int MonadoDpsArtShortcut(Ctx* context) {
     const auto palette = context->x[0];
     const auto now = GetTickCount64();
     const bool field = controllerAllowed.load(std::memory_order_relaxed) &&
-        ArtCombatActive() && !NativeTimingCircle() && !NativeQuestPrompt();
+        ArtCombatActive() && !NativeTimingCircle() && !NativeQuestPrompt() &&
+        ReadHudState(true) == HudState::Gameplay;
     const bool allowed = field && OrdinaryArtPalette(palette);
     const bool centerAllowed = field && OrdinaryArtPalette(palette, true);
     int slot = -1;
@@ -2541,8 +2478,6 @@ void MonadoDpsStart() {
         const auto disabled = L"," + Environment(L"NXRT_MODS_DISABLED") + L",";
         if (disabled.find(L"," + std::wstring(installed) + L",") != std::wstring::npos) return;
     }
-    char value[8]{};
-    trace = GetEnvironmentVariableA("MONADO_DPS_TRACE", value, sizeof(value)) != 0 && value[0] == '1';
     const auto length = GetFullPathNameW(MeterSettings, MAX_PATH, settingsFile, nullptr);
     if (!length || length >= MAX_PATH) settingsFile[0] = 0;
     if (settingsFile[0]) {
@@ -2551,8 +2486,6 @@ void MonadoDpsStart() {
     quickArtsMasterEnabled = (ProfileMasterFeatures() & QuickArtsFeature) != 0;
     const auto active = ProfileFeatures();
     SetFeatures(active);
-    Status("profile", ProfileStatus(active));
-    Trace("boot");
     if (const auto thread = CreateThread(nullptr, 0, HudThread, nullptr, 0, nullptr)) CloseHandle(thread);
 }
 
@@ -2607,7 +2540,6 @@ void MonadoDpsEncounter(Ctx* context, bool entering) {
     const auto now = GetTickCount64();
     const auto end = meter.participants.begin() + meter.participantCount;
     const auto match = std::find(meter.participants.begin(), end, participant);
-    Trace(entering ? "enter" : "leave", participant.recipient, participant.entity, meter.participantCount);
     if (entering && match == end && meter.participantCount < MaxParticipants) {
         if (meter.participantCount == 0) {
             // A late-start notification can follow the initial damaging hit in the same update.
@@ -2686,7 +2618,6 @@ void MonadoDpsDamage(Ctx* context, bool direct) {
         *found = {.identity = actor};
     }
     if (found != meter.actors.begin() + meter.actorCount) {
-        if (!found->character && character) Trace("actor", actor, character);
         found->identity = actor;
         found->character = character;
         found->damage += damage;
@@ -2694,6 +2625,5 @@ void MonadoDpsDamage(Ctx* context, bool direct) {
         ++found->hits;
         found->criticalHits += critical;
     }
-    Trace(direct ? "direct" : "linked", actor, Guest<uint64_t>(target), damage);
     ReleaseSRWLockExclusive(&lock);
 }
