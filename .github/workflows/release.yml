@@ -21,6 +21,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Check out release notes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Download the validated ZIP and checksum
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -41,12 +45,4 @@ jobs:
           sha256sum --check "$ARCHIVE.sha256"
           gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "Xeno Combat Tools $GITHUB_REF_NAME" --notes-file - <<'EOF'
-          Supports Monado Next 0.1.7 and XC1DE NS2 Recomp 0.0.4.
-
-          ## 📦 Installer update
-
-          - Prebuilt DLLs for both recomps reduce installation time.
-          - Smaller ZIP with installers and a concise setup/controls README.
-          - Added automated lint, installer and package checks.
-          EOF
+            --title "Xeno Combat Tools $GITHUB_REF_NAME" --notes-file ../CHANGELOG.md

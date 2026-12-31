@@ -78,16 +78,6 @@ HANDLE VerifiedFile(const wchar_t* path) {
     if (!good) { CloseHandle(file); SetLastError(ERROR_CRC); return INVALID_HANDLE_VALUE; }
     return file;
 }
-void Status(const wchar_t* root, const char* state) {
-    wchar_t path[32768];
-    if (std::wcslen(root) + 64 >= std::size(path)) return;
-    std::swprintf(path, std::size(path), L"%lsxeno-loader-status.tsv", root);
-    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return;
-    DWORD written;
-    WriteFile(file, state, static_cast<DWORD>(std::strlen(state)), &written, nullptr);
-    CloseHandle(file);
-}
 bool Load(const wchar_t* fullPath) {
     if (payload) return false; // Modules with live callbacks are never unloaded/reloaded.
     const auto verified = VerifiedFile(fullPath);
@@ -149,10 +139,6 @@ void MonadoDpsStart() {
     auto slash = std::wcsrchr(path, L'\\');
     if (!slash || slash - path + 64 >= std::size(path)) return;
     slash[1] = 0;
-    wchar_t root[32768];
-    std::wcscpy(root, path);
     std::wcscat(path, L"xeno-combat-tools.dll");
-    const bool loaded = Load(path);
-    Status(root, loaded ? "loader\tDLL loaded; checksum, ABI and hook contract accepted\r\n" :
-        "loader\tDLL missing, unverified or incompatible; stock behavior retained\r\n");
+    Load(path);
 }

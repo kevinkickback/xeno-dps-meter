@@ -293,6 +293,8 @@ int main() {
         }
     }
     Ctx context{};
+    observedWorld = base + 0x1000;
+    lastDamageWorld = base + 0x1000;
     {
         Ctx padContext{};
         padContext.x[29] = base + 0x100;
@@ -347,6 +349,8 @@ int main() {
     Put(base + 8, base + 0x100);
     Put(base + 0x100, base + 0x200);
     Put(base + 0x200 + 0x678, base + 0x1000);
+    observedWorld = 0;
+    lastDamageWorld = 0;
     Put(base + 0x1000 + 0x1130, base + 0x2300);
     Put<uint64_t>(0x7100BD34C0ULL, base + 0xb00);
     Put<int32_t>(base + 0xb00, 3);
@@ -467,8 +471,25 @@ int main() {
     Put(base + 0x2700 + 0x10, actor);
     assert(ReadHudState(true) == HudState::Gameplay);
 
+    // Native modal ownership applies even with event hiding disabled.
+    Put<uint64_t>(0x7100BD34E0ULL, base + 0xb40);
+    Put<int32_t>(base + 0xb40, 11);
+    Put<uint64_t>(base + 0x2300 + 11 * 8, base + 0x1e000);
+    Put<uint64_t>(base + 0x1e040, base + 0x1f000);
+    for (const unsigned group : {0U, 17U}) {
+        const auto ownership = base + 0x1f010 + group * 4;
+        Put<uint32_t>(ownership, 1);
+        assert(ReadHudState(true) == HudState::Menu);
+        assert(ReadHudState(false) == HudState::Menu);
+        assert(!ArtHintBank(GetTickCount64()));
+        Put<uint32_t>(ownership, 0);
+        assert(ReadHudState(true) == HudState::Gameplay);
+    }
+    Put<uint64_t>(base + 0x1e040, 0);
+
     {
         Ctx prompt{}; prompt.x[0] = base + 0x17000;
+        Put<uint64_t>(prompt.x[0] + 0xe0, base + 0x19000);
         MonadoDpsQte(&prompt, true);
         assert((NativeTimingCircle() || NativeAllyInteraction()));
         Ctx other{}; other.x[0] = base + 0x18000;
@@ -477,6 +498,22 @@ int main() {
         Ctx view{}; view.x[0] = prompt.x[0] + 0x48; view.x[1] = 0;
         MonadoDpsQteView(&view);
         assert(!(NativeTimingCircle() || NativeAllyInteraction())); // Normal completion goes through the native visibility setter.
+        // A visible/opening view without a registered listener owns no input.
+        Put<uint64_t>(prompt.x[0] + 0xe0, prompt.x[0] + 0xd8);
+        view.x[1] = 1;
+        MonadoDpsQteView(&view);
+        assert(nativeQteOwner == prompt.x[0] && !NativeTimingCircle());
+        // Registration begins ownership; timeout or any judged press ends it,
+        // while the same view and owner remain through result playback.
+        for (const unsigned outcome : {0U, 1U, 2U}) {
+            Put<uint64_t>(prompt.x[0] + 0xe0, base + 0x19000);
+            assert(NativeTimingCircle());
+            Put<uint32_t>(prompt.x[0] + 0xc8, outcome);
+            assert(NativeTimingCircle()); // Result code alone is not authoritative.
+            Put<uint64_t>(prompt.x[0] + 0xe0, prompt.x[0] + 0xd8);
+            assert(!NativeTimingCircle() && nativeQteOwner == prompt.x[0]);
+        }
+        view.x[1] = 0; MonadoDpsQteView(&view);
         const auto actionView = base + 0x18000;
         Put<uint64_t>(prompt.x[0] + 0x150, actionView);
         Put<uint64_t>(prompt.x[0] + 0xc0, base + 0x19000);
@@ -750,14 +787,70 @@ int main() {
             Put<uint64_t>(base + 0x16108, 0); MonadoDpsController(&controllerSample);
             Put<uint64_t>(base + 0x16108, PadB); MonadoDpsController(&controllerSample);
             assert(Guest<uint64_t>(base + 0x16108) == 0 && artInputs[0].request == 7);
+            Put<uint64_t>(prompt.x[0] + 0xe0, base + 0x19000);
             MonadoDpsQte(&prompt, true);
             assert(queue(8) == -1 && !ArtHintBank(GetTickCount64()));
             Put<uint64_t>(base + 0x16108, PadB | y); MonadoDpsController(&controllerSample);
             assert(Guest<uint64_t>(base + 0x16108) == (PadB | y) && !artInputs[0].armed);
+            // End input immediately, without hiding the circle or clearing
+            // its published owner (the successful result animation is live).
+            Put<uint64_t>(prompt.x[0] + 0xe0, prompt.x[0] + 0xd8);
+            assert(!NativeTimingCircle() && nativeQteOwner == prompt.x[0]);
+            MonadoDpsArtShortcut(&battlePalette);
+            Put<uint64_t>(base + 0x16108, PadB | y);
+            MonadoDpsController(&controllerSample);
+            assert(artInputs[0].request == -1); // Held QTE press cannot cast an art.
+            Put<uint64_t>(base + 0x16108, 0); MonadoDpsController(&controllerSample);
+            Put<uint64_t>(base + 0x16108, PadLeft); MonadoDpsController(&controllerSample);
+            assert(artInputs[0].request == 0 && ArtHintBank(GetTickCount64()) == ArtBankDirections);
+            assert(MonadoDpsArtShortcut(&battlePalette) == 0);
+            // Reusing this model for a second prompt must reacquire ownership.
+            Put<uint64_t>(prompt.x[0] + 0xe0, base + 0x19000);
+            Put<uint64_t>(base + 0x16108, PadB); MonadoDpsController(&controllerSample);
+            assert(NativeTimingCircle() && Guest<uint64_t>(base + 0x16108) == PadB);
             MonadoDpsQte(&prompt, false);
             MonadoDpsActionPrompt(&prompt, false);
         }
         {
+            // Prompt opens while the overlay still reports gameplay and a
+            // two-trigger center request is queued. Return raw buttons and
+            // discard that request immediately, then require a fresh press.
+            Put<uint64_t>(base + 0x1e040, base + 0x1f000);
+            for (const unsigned group : {0U, 17U}) {
+                artInputs[0] = {};
+                artInputs[0].centerBypass = true;
+                artInputs[0].request = 9;
+                artInputs[0].requestPalette = ui;
+                artInputs[0].requestedAt = GetTickCount64();
+                Put<uint32_t>(base + 0x1f010 + group * 4, 1);
+                Put<uint64_t>(base + 0x16108, PadB | ArtTriggers);
+                MonadoDpsController(&controllerSample);
+                assert(Guest<uint64_t>(base + 0x16108) == (PadB | ArtTriggers));
+                assert(!artInputs[0].armed && !artInputs[0].centerBypass && artInputs[0].request == -1);
+                assert(MonadoDpsArtShortcut(&battlePalette) == -1);
+                // Menus receive each ordinary button without the LT+RT bypass.
+                const auto quickPreference = quickArtsRequested.load();
+                for (const auto nativeButton : {ArtFaceButtons[0], ArtFaceButtons[1],
+                        ArtFaceButtons[2], ArtFaceButtons[3], PadLeft, PadUp, PadDown, PadRight}) {
+                    Put<uint64_t>(base + 0x16108, 0);
+                    MonadoDpsController(&controllerSample);
+                    Put<uint64_t>(base + 0x16108, nativeButton);
+                    MonadoDpsController(&controllerSample);
+                    assert(Guest<uint64_t>(base + 0x16108) == nativeButton);
+                    assert(artInputs[0].request == -1 && !artInputs[0].centerBypass);
+                }
+                assert(quickArtsRequested == quickPreference);
+                Put<uint32_t>(base + 0x1f010 + group * 4, 0);
+                MonadoDpsArtShortcut(&battlePalette);
+                Put<uint64_t>(base + 0x16108, PadB);
+                MonadoDpsController(&controllerSample);
+                assert(artInputs[0].request == -1);
+                Put<uint64_t>(base + 0x16108, 0); MonadoDpsController(&controllerSample);
+                Put<uint64_t>(base + 0x16108, PadLeft); MonadoDpsController(&controllerSample);
+                assert(artInputs[0].request == 0);
+                assert(MonadoDpsArtShortcut(&battlePalette) == 0); // Automatic resume, no toggle/chord.
+            }
+            Put<uint64_t>(base + 0x1e040, 0);
             // Engage focus is set before the palette transitions out of phase 0.
             Put<uint64_t>(0x7100BD33E8ULL, base + 0xb30);
             Put<int32_t>(base + 0xb30, 10);
