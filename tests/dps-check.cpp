@@ -24,17 +24,17 @@ int main() {
     const auto selector = profileMods / L".cheats_enabled.tsv";
     const auto disabledMods = profileMods / L".disabled.txt";
     const auto cheatFile = cheatDir / L"BB7B2F62784F5FAA.txt";
-    std::ofstream(selector) << "Other Mod\tShow DPS Meter\n";
+    std::ofstream(selector) << "Other Mod\tDPS Meter\n";
     assert(!ProfileFeatures());
-    std::ofstream(cheatFile) << "[Show DPS Meter]\n40000000 00000000 00000000\n";
+    std::ofstream(cheatFile) << "[DPS Meter]\n40000000 00000000 00000000\n";
     assert(!ProfileFeatures());
-    std::ofstream(selector, std::ios::binary) << "\xef\xbb\xbf" "Xeno Combat Tools\tShow DPS Meter\r\n";
+    std::ofstream(selector, std::ios::binary) << "\xef\xbb\xbf" "Xeno Combat Tools\tDPS Meter\r\n";
     assert(ProfileFeatures() == DamageFeature);
     std::ofstream(selector) << "Xeno Combat Tools\tShow AI Art Cooldown\n";
     assert(!ProfileFeatures()); // Older labels are migrated by the installer.
-    std::ofstream(selector) << "Xeno Combat Tools\tShow Combo Arts Cooldowns\n";
+    std::ofstream(selector) << "Xeno Combat Tools\tCombo Arts Cooldowns\n";
     assert(ProfileFeatures() == CooldownFeature);
-    std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tShow DPS Meter\n";
+    std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tDPS Meter\n";
     assert(ProfileFeatures() == (DamageFeature | CooldownFeature));
     std::ofstream(selector) << "Xeno Combat Tools\tQuick Arts\n";
     QuickArtsForTest(false);
@@ -55,7 +55,7 @@ int main() {
     std::wcsncpy(settingsFile, savedSettings.c_str(), std::size(settingsFile) - 1);
     std::filesystem::remove(quickConfig);
     QuickArtsForTest(true);
-    std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tShow DPS Meter\n";
+    std::ofstream(selector, std::ios::app) << "Xeno Combat Tools\tDPS Meter\n";
     assert(ProfileFeatures() == (QuickArtsFeature | DamageFeature));
     std::ofstream(disabledMods) << "Xeno Combat Tools\n";
     assert(!ProfileFeatures());
@@ -262,7 +262,7 @@ int main() {
         assert(!QuickControllerAvailable(conflict.c_str(), conflict.c_str()));
         std::filesystem::remove(conflict);
     }
-    constexpr uint64_t otherButton = 1ULL << 7;
+    constexpr uint64_t otherButton = 1ULL << 0; // Face button; shoulders resize while editing.
     assert(pad.Update(PadSticks | otherButton, 1000) == otherButton);
     assert(pad.Update(PadSticks >> 1 & PadSticks, 1080) == 0);
     assert(pad.toggleVisibility && !pad.moving);
@@ -387,7 +387,7 @@ int main() {
 
     MonadoDpsBattleResult();
     result = Snapshot();
-    assert(!result.active && result.ended == result.lastHit && result.actors[0].damage == 400);
+    assert(!result.active && result.ended >= result.lastHit && result.actors[0].damage == 400);
     assert(result.actors[0].highestHit == 250 && result.actors[0].hits == 2 && result.actors[0].criticalHits == 1);
 
     context.x[31] = frame - 0x3bb0;

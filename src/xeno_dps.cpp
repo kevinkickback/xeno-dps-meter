@@ -18,6 +18,10 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "xeno_overlay_layout.h"
+#include "xeno_game_window.h"
+#include "xeno_dot_capture.h"
+#include "xeno_dot_trace.h"
 #define BCDEC_STATIC
 #define BCDEC_IMPLEMENTATION
 #include "third_party/bcdec/bcdec.h"
@@ -78,6 +82,7 @@ struct Actor {
 };
 
 struct Meter {
+    uint64_t generation;
     ULONGLONG started;
     ULONGLONG ended;
     ULONGLONG lastHit;
@@ -93,6 +98,12 @@ struct Meter {
 
 SRWLOCK lock = SRWLOCK_INIT;
 Meter meter{};
+uint64_t nextMeterGeneration=0;
+uint64_t nativeEndMarker=0;
+ULONGLONG nativeEndTime=0;
+xeno_dot::Tracker dotTracker;
+std::atomic<uint64_t> dotEpoch{1},dotWorld{0};
+bool dotDiagnostics=false;
 std::array<wchar_t, 96> selectedEnemyName{};
 uint64_t selectedEnemyWorld = 0;
 thread_local bool readingEnemyName = false;
@@ -100,9 +111,14 @@ HWND gameWindow = nullptr;
 POINT panelPosition{DefaultX, DefaultY};
 bool unlocked = false;
 bool compact = false;
+xeno_overlay::Settings overlayLayout;
+xeno_overlay::Geometry overlayGeometry;
+bool layoutMigrated = false;
+bool layoutKeepAspect = true;
+bool layoutDirty = false;
 constexpr std::wstring_view DpsPackage = L"Xeno Combat Tools";
-constexpr std::string_view DpsToggle = "Xeno Combat Tools\tShow DPS Meter";
-constexpr std::string_view CooldownToggle = "Xeno Combat Tools\tShow Combo Arts Cooldowns";
+constexpr std::string_view DpsToggle = "Xeno Combat Tools\tDPS Meter";
+constexpr std::string_view CooldownToggle = "Xeno Combat Tools\tCombo Arts Cooldowns";
 constexpr unsigned DamageFeature = 1;
 constexpr unsigned CooldownFeature = 2;
 constexpr unsigned QuickArtsFeature = 4;
@@ -184,6 +200,8 @@ void SetFeatures(unsigned enabled) {
     if (!changed) return;
     AcquireSRWLockExclusive(&lock);
     if (changed & DamageFeature) {
+        dotEpoch.fetch_add(1,std::memory_order_release);
+        dotTracker.Clear(GetTickCount64());
         meter = {};
         lastDamageWorld.store(0, std::memory_order_relaxed);
     }
@@ -201,6 +219,8 @@ constexpr WPARAM ToggleHotkey = 1;
 constexpr WPARAM MoveHotkey = 2;
 constexpr WPARAM FirstArrowHotkey = 3;
 constexpr WPARAM QuickArtsHotkey = 7;
+constexpr WPARAM FirstSizeHotkey = 8;
+constexpr UINT SizeKeys[]{VK_OEM_MINUS, VK_OEM_PLUS, VK_SUBTRACT, VK_ADD, VK_OEM_PLUS};
 
 // Nintendo Npad button bits, after the runtime applies controller mappings.
 constexpr uint64_t PadB = 1ULL << 1;
@@ -297,6 +317,9 @@ struct ControllerShortcuts {
     uint64_t directions = 0;
     uint64_t consumed = 0;
     POINT nudge{};
+    int zoom = 0;
+    uint64_t zoomButtons = 0;
+    ULONGLONG nextZoom = 0;
 
     uint64_t Update(uint64_t buttons, ULONGLONG now) {
         consumed &= buttons;
@@ -330,6 +353,14 @@ struct ControllerShortcuts {
             nextStep = now + (direction == directions ? 100 : 240);
         }
         directions = direction;
+        constexpr uint64_t shoulders = (1ULL << 6) | (1ULL << 7);
+        const auto resize = moving ? buttons & shoulders : 0;
+        if (resize) consumed |= resize;
+        if (resize && (resize != zoomButtons || now >= nextZoom)) {
+            zoom += 5 * (int(!!(resize & (1ULL << 7))) - int(!!(resize & (1ULL << 6))));
+            nextZoom = now + (resize == zoomButtons ? 100 : 240);
+        }
+        zoomButtons = resize;
         return buttons & ~consumed;
     }
 };
@@ -378,6 +409,7 @@ struct ControllerInput {
     POINT nudge;
     bool toggleVisibility;
     bool moving;
+    int zoom;
 };
 
 ControllerInput TakeControllerInput(bool allowed, bool cancel, ULONGLONG now) {
@@ -403,14 +435,16 @@ ControllerInput TakeControllerInput(bool allowed, bool cancel, ULONGLONG now) {
         for (auto& input : artInputs)
             input.Update(input.previous, input.sample, 0, input.sampledAt);
     }
-    const ControllerInput result{controller.nudge, controller.toggleVisibility, controller.moving};
+    const ControllerInput result{controller.nudge, controller.toggleVisibility, controller.moving, controller.zoom};
     controller.nudge = {};
+    controller.zoom = 0;
     controller.toggleVisibility = false;
     ReleaseSRWLockExclusive(&controllerLock);
     return result;
 }
 
 void Start(ULONGLONG now) {
+    meter.generation=++nextMeterGeneration;
     meter.started = now;
     meter.ended = 0;
     meter.lastHit = now;
@@ -424,8 +458,13 @@ void Start(ULONGLONG now) {
 
 void Finish(ULONGLONG now) {
     if (!meter.active) return;
-    meter.ended = now;
+    meter.ended = (std::max)({now, meter.started, meter.lastHit});
     meter.active = false;
+}
+
+double ElapsedSeconds(const Meter& data, ULONGLONG now) {
+    const auto stop = data.active ? now : data.ended;
+    return stop >= data.started ? (stop - data.started) / 1000.0 : 0.0;
 }
 
 template<typename T>
@@ -767,26 +806,6 @@ const wchar_t* CharacterName(uint16_t row) {
     }
 }
 
-void SavePosition() {
-    if (!settingsFile[0]) return;
-    wchar_t number[16]{};
-    swprintf(number, 16, L"%ld", panelPosition.x);
-    WritePrivateProfileStringW(L"Overlay", L"X", number, settingsFile);
-    swprintf(number, 16, L"%ld", panelPosition.y);
-    WritePrivateProfileStringW(L"Overlay", L"Y", number, settingsFile);
-}
-
-BOOL CALLBACK FindGameWindow(HWND hwnd, LPARAM argument) {
-    DWORD pid = 0;
-    GetWindowThreadProcessId(hwnd, &pid);
-    if (pid != GetCurrentProcessId() || !IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER)) return TRUE;
-    RECT area{};
-    GetClientRect(hwnd, &area);
-    if (area.right < 320 || area.bottom < 240) return TRUE;
-    *reinterpret_cast<HWND*>(argument) = hwnd;
-    return FALSE;
-}
-
 Meter Snapshot() {
     const auto world = observedWorld.load(std::memory_order_relaxed);
     const auto party = ActiveFormation(world);
@@ -902,7 +921,7 @@ void DrawSquareBitmap(HDC dc, int x, int y, int size, int width, int height, con
 void DrawCharacterDot(HDC dc, int top, int bottom, COLORREF color) {
     constexpr int x = 17;
     constexpr int size = 9;
-    constexpr int maxPixels = 16;
+    constexpr int maxPixels = 128;
     const int y = (top + bottom - size) / 2;
     POINT bounds[]{{x, y}, {x + size, y + size}};
     if (!LPtoDP(dc, bounds, 2)) return;
@@ -1087,6 +1106,49 @@ POINT PanelOffset(POINT saved, RECT client, int height) {
     };
 }
 
+bool SaveLayout() {
+    if (!settingsFile[0]) return false;
+    const auto write = [](const wchar_t* key, int value) {
+        wchar_t text[24];
+        swprintf(text, std::size(text), L"%d", value);
+        return WritePrivateProfileStringW(L"Overlay", key, text, settingsFile) != 0;
+    };
+    // Commit the version last. Leave legacy X/Y untouched for rollback.
+    return write(L"ScalePercent", overlayLayout.zoom) && write(L"PositionU", overlayLayout.u) &&
+        write(L"PositionV", overlayLayout.v) && write(L"CustomPosition", overlayLayout.custom) &&
+        write(L"LayoutVersion", 1);
+}
+
+void LoadLayout() {
+    const auto read = [](const wchar_t* key, int fallback) {
+        return static_cast<int>(GetPrivateProfileIntW(L"Overlay", key, fallback, settingsFile));
+    };
+    overlayLayout = {};
+    overlayLayout.zoom = std::clamp(read(L"ScalePercent", 100), 60, 160);
+    const int u = read(L"PositionU", -1), v = read(L"PositionV", -1);
+    const int custom = read(L"CustomPosition", -1);
+    layoutMigrated = read(L"LayoutVersion", 0) == 1 && u >= 0 && u <= 10000 &&
+        v >= 0 && v <= 10000 && (custom == 0 || custom == 1);
+    if (layoutMigrated) {
+        overlayLayout.u = u; overlayLayout.v = v; overlayLayout.custom = custom != 0;
+    }
+}
+
+void MigrateLayout(RECT client, RECT viewport, int logicalHeight) {
+    if (layoutMigrated || viewport.right <= viewport.left || viewport.bottom <= viewport.top) return;
+    if (panelPosition.x != DefaultX || panelPosition.y != DefaultY) {
+        const auto legacy = PanelOffset(panelPosition, client, OverlayPixels(logicalHeight));
+        const auto geometry = xeno_overlay::Calculate(viewport, LayoutWidth, logicalHeight, overlayLayout);
+        xeno_overlay::Place(overlayLayout, geometry, legacy);
+    }
+    layoutMigrated = true;
+    layoutDirty = !SaveLayout();
+}
+
+int CornerPixels(int width) {
+    return (std::max)(1, MulDiv(PanelCornerDiameter, width, LayoutWidth));
+}
+
 struct BarAnimation {
     ULONGLONG encounter = 0;
     ULONGLONG paintedAt = 0;
@@ -1136,6 +1198,24 @@ void FormatAmount(wchar_t (&buffer)[32], double amount, bool perSecond) {
     }
 }
 
+void FormatAmountToFit(HDC dc, wchar_t (&buffer)[32], double amount, bool perSecond, int width) {
+    swprintf(buffer, std::size(buffer), perSecond ? L"%.1f" : L"%.0f", amount);
+    const auto fits = [&] {
+        SIZE extent{};
+        return GetTextExtentPoint32W(dc, buffer, static_cast<int>(std::wcslen(buffer)), &extent) && extent.cx <= width;
+    };
+    if (fits()) return;
+    constexpr wchar_t suffixes[]{L'K', L'M', L'B', L'T', L'Q', L'E'};
+    for (const auto suffix : suffixes) {
+        amount /= 1000.0;
+        if (amount >= 999.95) continue;
+        swprintf(buffer, std::size(buffer), L"%.1f%lc", amount, suffix);
+        if (fits()) return;
+        swprintf(buffer, std::size(buffer), L"%.0f%lc", amount, suffix);
+        return;
+    }
+}
+
 void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLONG now,
                bool dense, bool unlockedPanel) {
     constexpr auto light = RGB(243, 239, 230);
@@ -1149,7 +1229,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     const int clip = SaveDC(dc);
     if (!clip) return;
     const auto shape = CreateRoundRectRgn(0, 0, area.right, area.bottom,
-        OverlayPixels(PanelCornerDiameter), OverlayPixels(PanelCornerDiameter));
+        CornerPixels(area.right), CornerPixels(area.right));
     if (shape) SelectClipRgn(dc, shape);
     const auto deviceArea = area;
     const auto logicalHeight = LayoutHeight(data.actorCount, dense, unlockedPanel, data.cooldowns, data.showDamage);
@@ -1182,16 +1262,15 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     const int critRight = right - 141;
     const int highestRight = right - 56;
     const auto drawColumn = [&](int columnRight, const wchar_t* text, int top, int bottom, COLORREF color, UINT flags = 0) {
-        DrawTextLine(dc, text, {columnRight - 72, top, columnRight, bottom}, DT_RIGHT | flags, color);
+        const int width = columnRight == right ? 48 : columnRight == dpsRight ? 60 : columnRight == critRight ? 56 : 77;
+        DrawTextLine(dc, text, {columnRight - width, top, columnRight, bottom}, DT_RIGHT | flags, color);
     };
     const auto title = !data.showDamage ? L"Combo Arts Cooldowns" :
         data.enemyName[0] ? data.enemyName.data() : L"Combat Meter";
     if (!data.showDamage) SelectObject(dc, cooldownHeading);
     DrawTextLine(dc, title, {titleLeft, 0, right - (data.showDamage && data.started ? 120 : 0), HeaderHeight},
         DT_LEFT | DT_END_ELLIPSIS, accent);
-    const auto stop = data.active ? data.lastHit : data.ended;
-    const double elapsed = data.started && stop >= data.started
-        ? (std::max)(1.0, (stop - data.started) / 1000.0) : 1.0;
+    const double elapsed = ElapsedSeconds(data, now);
     wchar_t value[32];
     if (data.showDamage && data.started) {
         swprintf(value, std::size(value), data.active ? L"Combat  %.1fs" : L"Last fight  %.1fs", elapsed);
@@ -1232,14 +1311,17 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
             DrawTextLine(dc, name ? name : value, {nameLeft, top, dpsRight - 60, bottom - 4},
                 DT_LEFT | DT_END_ELLIPSIS, light);
             SelectObject(dc, numbers);
-            FormatAmount(value, actor.damage / elapsed, true);
+            if (elapsed > 0) FormatAmountToFit(dc, value, actor.damage / elapsed, true, 60);
+            else std::wcscpy(value, L"--");
             drawColumn(dpsRight, value, top, bottom - 4, dpsText);
             const double criticalPercent = actor.hits ? 100.0 * actor.criticalHits / actor.hits : 0.0;
-            swprintf(value, std::size(value), L"%.1f%%", criticalPercent);
+            if(actor.hits)swprintf(value, std::size(value), L"%.1f%%", criticalPercent);
+            else std::wcscpy(value,L"—");
             drawColumn(critRight, value, top, bottom - 4, damageText);
-            FormatAmount(value, actor.highestHit, false);
+            if(actor.hits)FormatAmountToFit(dc, value, actor.highestHit, false, 77);
+            else std::wcscpy(value,L"—");
             drawColumn(highestRight, value, top, bottom - 4, damageText);
-            FormatAmount(value, static_cast<double>(actor.damage), false);
+            FormatAmountToFit(dc, value, static_cast<double>(actor.damage), false, 48);
             drawColumn(right, value, top, bottom - 4, damageText);
         }
     }
@@ -1310,7 +1392,7 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     }
     if (unlockedPanel) {
         SelectObject(dc, caption);
-        DrawTextLine(dc, L"D-pad or arrows to move   B / Ctrl+F2 to lock", {titleLeft, area.bottom - FooterHeight,
+        DrawTextLine(dc, L"Move: arrows / D-pad   Size: +/- / L/R", {titleLeft, area.bottom - FooterHeight,
             right, area.bottom - 2}, DT_LEFT, gold);
     }
     SelectObject(dc, oldFont);
@@ -1329,12 +1411,49 @@ void DrawMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars, ULONGLO
     DeleteObject(border);
 }
 
+int MeterRenderFactor(int width) {
+    // Rasterize small logical fonts at a useful device size before reducing
+    // them. This also avoids GDI's coarse small-size hinting changing glyphs.
+    if (width <= 0) return 1;
+    constexpr int targetWidth = OverlayPixels(LayoutWidth * 2);
+    return std::clamp((targetWidth + width - 1) / width, 1, 4);
+}
+
+void PaintMeter(HDC dc, RECT area, const Meter& data, BarAnimation& bars,
+                ULONGLONG now, bool dense, bool editing) {
+    const int factor = MeterRenderFactor(area.right);
+    if (factor == 1 || area.right <= 0 || area.bottom <= 0) {
+        DrawMeter(dc, area, data, bars, now, dense, editing);
+        return;
+    }
+    const auto high = CreateCompatibleDC(dc);
+    const auto bitmap = CreateCompatibleBitmap(dc, area.right * factor, area.bottom * factor);
+    if (!high || !bitmap) {
+        if (high) DeleteDC(high);
+        if (bitmap) DeleteObject(bitmap);
+        DrawMeter(dc, area, data, bars, now, dense, editing);
+        return;
+    }
+    const auto previous = SelectObject(high, bitmap);
+    const RECT source{0, 0, area.right * factor, area.bottom * factor};
+    Fill(high, source, PanelBackground);
+    DrawMeter(high, source, data, bars, now, dense, editing);
+    const int saved = SaveDC(dc);
+    SetStretchBltMode(dc, HALFTONE);
+    SetBrushOrgEx(dc, 0, 0, nullptr);
+    StretchBlt(dc, 0, 0, area.right, area.bottom, high, 0, 0, source.right, source.bottom, SRCCOPY);
+    if (saved) RestoreDC(dc, saved);
+    SelectObject(high, previous);
+    DeleteObject(bitmap);
+    DeleteDC(high);
+}
+
 LRESULT CALLBACK HudProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == WM_NCHITTEST) return HTTRANSPARENT;
     if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (message == WM_SIZE && LOWORD(lparam) && HIWORD(lparam)) {
         const auto region = CreateRoundRectRgn(0, 0, LOWORD(lparam), HIWORD(lparam),
-            OverlayPixels(PanelCornerDiameter), OverlayPixels(PanelCornerDiameter));
+            CornerPixels(LOWORD(lparam)), CornerPixels(LOWORD(lparam)));
         if (region && !SetWindowRgn(hwnd, region, FALSE)) DeleteObject(region);
     }
     if (message != WM_PAINT) return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -1352,7 +1471,7 @@ LRESULT CALLBACK HudProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) 
         return 0;
     }
     const auto previous = SelectObject(canvas, pixels);
-    DrawMeter(canvas, area, displayedMeter, barAnimation, GetTickCount64(), compact, unlocked);
+    PaintMeter(canvas, area, displayedMeter, barAnimation, GetTickCount64(), compact, unlocked);
     BitBlt(dc, 0, 0, area.right, area.bottom, canvas, 0, 0, SRCCOPY);
     SelectObject(canvas, previous);
     DeleteObject(pixels);
@@ -1950,6 +2069,16 @@ bool ToggleQuickArts() {
 }
 
 DWORD WINAPI HudThread(void*) {
+    xeno_dot::Trace dotTrace;
+    if(dotDiagnostics){
+#ifdef XENO_PAYLOAD_ID
+        constexpr std::string_view dotBuild=XENO_PAYLOAD_ID;
+#else
+        constexpr std::string_view dotBuild="development";
+#endif
+        dotTrace.Start(std::filesystem::path(settingsFile).parent_path()/L"xeno/diagnostics",xc1dePort?2:1,dotBuild);
+    }
+    ULONGLONG nextDotFlush=0;
     const auto instance = GetModuleHandleW(nullptr);
     constexpr auto className = L"MonadoNextDpsOverlay";
     WNDCLASSW setup{};
@@ -1968,10 +2097,12 @@ DWORD WINAPI HudThread(void*) {
     const bool hideDuringEvents = GetPrivateProfileIntW(L"Overlay", L"HideDuringEvents", 1, settingsFile) != 0;
     panelPosition.x = static_cast<LONG>(GetPrivateProfileIntW(L"Overlay", L"X", DefaultX, settingsFile));
     panelPosition.y = static_cast<LONG>(GetPrivateProfileIntW(L"Overlay", L"Y", DefaultY, settingsFile));
+    LoadLayout();
     HWND hud = nullptr;
     std::array<HWND, 4> artHints{};
     wchar_t controlsFile[MAX_PATH]{};
     GetFullPathNameW(L"controls.ini", std::size(controlsFile), controlsFile, nullptr);
+    layoutKeepAspect = GetPrivateProfileIntW(L"display", L"keep_aspect", 1, controlsFile) != 0;
     bool quickKeyboardAvailable = QuickKeyboardAvailable(controlsFile);
     quickPadShortcutAvailable = QuickControllerAvailable(controlsFile);
     ArtHintSettings artHintSettings{};
@@ -1992,12 +2123,22 @@ DWORD WINAPI HudThread(void*) {
     ULONGLONG lastStateCheck = 0;
     ULONGLONG lastProfileCheck = 0;
     ULONGLONG lastPaint = 0;
+    ULONGLONG lastLayoutSave = 0;
     MSG message{};
     for (;;) {
+        if(dotDiagnostics&&GetTickCount64()>=nextDotFlush){
+            std::array<xeno_dot::Record,512> rows{};
+            AcquireSRWLockExclusive(&lock);
+            const auto count=dotTracker.Drain(rows.data(),unsigned(rows.size()));
+            const auto stats=dotTracker.Snapshot();
+            ReleaseSRWLockExclusive(&lock);
+            dotTrace.Flush(rows.data(),count,stats);nextDotFlush=GetTickCount64()+1000;
+        }
         bool togglePressed = false;
         bool movePressed = false;
         bool quickPressed = false;
         POINT nudge{};
+        int zoom = 0;
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             if (message.message == WM_HOTKEY) {
                 togglePressed |= message.wParam == ToggleHotkey;
@@ -2007,14 +2148,14 @@ DWORD WINAPI HudThread(void*) {
                 if (message.wParam == FirstArrowHotkey + 1) nudge.y -= 16;
                 if (message.wParam == FirstArrowHotkey + 2) nudge.x += 16;
                 if (message.wParam == FirstArrowHotkey + 3) nudge.y += 16;
+                if (message.wParam >= FirstSizeHotkey && message.wParam < FirstSizeHotkey + std::size(SizeKeys))
+                    zoom += (message.wParam == FirstSizeHotkey || message.wParam == FirstSizeHotkey + 2) ? -5 : 5;
                 continue;
             }
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
-        DWORD foregroundPid = 0;
-        GetWindowThreadProcessId(GetForegroundWindow(), &foregroundPid);
-        const bool foreground = foregroundPid == GetCurrentProcessId();
+        const bool foreground = xeno_game_window::IsRenderWindow(GetForegroundWindow());
         const auto now = GetTickCount64();
         if (now - lastProfileCheck >= 250) {
             lastProfileCheck = now;
@@ -2076,7 +2217,7 @@ DWORD WINAPI HudThread(void*) {
                 toggleRegistered = moveRegistered = false;
             }
         }
-        if (!IsWindow(gameWindow) || !IsWindowVisible(gameWindow) || !IsWindow(hud)) {
+        if (!xeno_game_window::IsRenderWindow(gameWindow) || !IsWindow(hud)) {
             for (auto& hint : artHints) {
                 if (IsWindow(hint)) DestroyWindow(hint);
                 hint = nullptr;
@@ -2088,8 +2229,10 @@ DWORD WINAPI HudThread(void*) {
             if (IsWindow(hud)) DestroyWindow(hud);
             hud = nullptr;
             gameWindow = nullptr;
-            EnumWindows(FindGameWindow, reinterpret_cast<LPARAM>(&gameWindow));
+            EnumWindows(xeno_game_window::Find, reinterpret_cast<LPARAM>(&gameWindow));
             if (gameWindow) {
+                // Match the host's coordinate space without changing process DPI policy.
+                SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(gameWindow));
                 hud = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW |
                     WS_EX_TRANSPARENT, className, L"Xeno Combat Tools", WS_POPUP,
                     0, 0, PanelWidth, PanelHeight(0, compact, false), gameWindow, nullptr, instance, nullptr);
@@ -2105,6 +2248,7 @@ DWORD WINAPI HudThread(void*) {
             }
         }
         const bool keyboardToggle = wantHotkeys && togglePressed;
+        SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(gameWindow));
         const bool moveRequested = wantHotkeys && movePressed;
         if (now - lastStateCheck >= 100) {
             lastStateCheck = now;
@@ -2139,33 +2283,48 @@ DWORD WINAPI HudThread(void*) {
                 if (arrowsActive) RegisterHotKey(nullptr, FirstArrowHotkey + i, 0, VK_LEFT + i);
                 else UnregisterHotKey(nullptr, FirstArrowHotkey + i);
             }
+            for (unsigned i = 0; i < std::size(SizeKeys); ++i) {
+                if (arrowsActive) RegisterHotKey(nullptr, FirstSizeHotkey + i, i == 4 ? MOD_SHIFT : 0, SizeKeys[i]);
+                else UnregisterHotKey(nullptr, FirstSizeHotkey + i);
+            }
         }
-        if (!useArrows) nudge = {};
+        if (!useArrows) { nudge = {}; zoom = 0; }
         nudge.x += controllerInput.nudge.x;
         nudge.y += controllerInput.nudge.y;
+        zoom += controllerInput.zoom;
         const auto paintInterval = barAnimation.moving ? 32ULL : 100ULL;
         if (now - lastPaint >= paintInterval) displayedMeter = Snapshot();
-        const int height = PanelHeight(displayedMeter.actorCount, compact, unlocked,
+        RECT client{};
+        GetClientRect(gameWindow, &client);
+        const auto viewport = xeno_overlay::Viewport(client, layoutKeepAspect);
+        const int logicalHeight = LayoutHeight(displayedMeter.actorCount, compact, unlocked,
             displayedMeter.cooldowns, displayedMeter.showDamage);
-        if (show && (nudge.x || nudge.y)) {
-            RECT client{};
-            GetClientRect(gameWindow, &client);
-            const auto position = PanelOffset(panelPosition, client, height);
-            panelPosition = {
-                std::clamp(position.x + nudge.x, 0L, (std::max)(0L, client.right - PanelWidth)) + PanelWidth - SavedPositionWidth,
-                std::clamp(position.y + nudge.y, 0L, (std::max)(0L, client.bottom - height)),
-            };
-            SavePosition();
+        if (show) MigrateLayout(client, viewport, logicalHeight);
+        if (show && unlocked && zoom) {
+            overlayLayout.zoom = std::clamp(overlayLayout.zoom + zoom, 60, 160);
+            layoutDirty = true;
         }
-        if (show && (now - lastPaint >= paintInterval || moveModeChanged || nudge.x || nudge.y ||
+        auto geometry = xeno_overlay::Calculate(viewport, LayoutWidth, logicalHeight, overlayLayout);
+        if (show && (nudge.x || nudge.y) && geometry.scale > 0) {
+            xeno_overlay::Place(overlayLayout, geometry,
+                {geometry.position.x + LONG(std::lround(nudge.x * geometry.scale / 1.2)),
+                 geometry.position.y + LONG(std::lround(nudge.y * geometry.scale / 1.2))});
+            geometry = xeno_overlay::Calculate(viewport, LayoutWidth, logicalHeight, overlayLayout);
+            layoutDirty = true;
+        }
+        const bool geometryChanged = geometry.width != overlayGeometry.width || geometry.height != overlayGeometry.height ||
+            geometry.position.x != overlayGeometry.position.x || geometry.position.y != overlayGeometry.position.y;
+        overlayGeometry = geometry;
+        if (layoutDirty && now - lastLayoutSave >= 250) {
+            lastLayoutSave = now;
+            layoutDirty = !SaveLayout();
+        }
+        if (show && geometry.width && geometry.height && (now - lastPaint >= paintInterval || moveModeChanged || geometryChanged ||
                      !IsWindowVisible(hud))) {
             lastPaint = now;
-            RECT client{};
-            GetClientRect(gameWindow, &client);
             POINT corner{};
             ClientToScreen(gameWindow, &corner);
-            const auto position = PanelOffset(panelPosition, client, height);
-            SetWindowPos(hud, HWND_TOP, corner.x + position.x, corner.y + position.y, PanelWidth, height,
+            SetWindowPos(hud, HWND_TOP, corner.x + geometry.position.x, corner.y + geometry.position.y, geometry.width, geometry.height,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
             InvalidateRect(hud, nullptr, FALSE);
         } else if (!show && IsWindowVisible(hud)) {
@@ -2482,7 +2641,9 @@ void MonadoDpsStart() {
     if (!length || length >= MAX_PATH) settingsFile[0] = 0;
     if (settingsFile[0]) {
         quickArtsRequested = GetPrivateProfileIntW(L"Controls", L"QuickArts", 1, settingsFile) == 1;
+        dotDiagnostics=GetPrivateProfileIntW(L"Diagnostics",L"DoTVerification",0,settingsFile)==1;
     }
+    dotTracker.Diagnostics(dotDiagnostics);
     quickArtsMasterEnabled = (ProfileMasterFeatures() & QuickArtsFeature) != 0;
     const auto active = ProfileFeatures();
     SetFeatures(active);
@@ -2491,8 +2652,14 @@ void MonadoDpsStart() {
 
 void MonadoDpsObserveWorld(uint64_t world) {
     // Retain field visibility while every feature is off so live shortcuts can resume.
-    if (world >= 0x2000000000ULL && world < 0x8000000000ULL)
+    if (world >= 0x2000000000ULL && world < 0x8000000000ULL){
+        if(dotWorld.load(std::memory_order_relaxed)!=world){
+            AcquireSRWLockExclusive(&lock);
+            if(dotWorld.exchange(world,std::memory_order_relaxed)!=world){dotEpoch.fetch_add(1,std::memory_order_release);dotTracker.Clear(GetTickCount64(),true);}
+            ReleaseSRWLockExclusive(&lock);
+        }
         observedWorld.store(world, std::memory_order_relaxed);
+    }
 }
 
 void MonadoDpsTrialShop(bool opening) {
@@ -2548,7 +2715,7 @@ void MonadoDpsEncounter(Ctx* context, bool entering) {
         meter.participants[meter.participantCount++] = participant;
     } else if (!entering && match != end) {
         *match = meter.participants[--meter.participantCount];
-        if (meter.participantCount == 0) Finish(now);
+        if (meter.participantCount == 0) {++nativeEndMarker;nativeEndTime=now;Finish(now);}
     }
     ReleaseSRWLockExclusive(&lock);
 }
@@ -2557,7 +2724,7 @@ void MonadoDpsBattleResult() {
     if (!(features.load(std::memory_order_relaxed) & DamageFeature)) return;
     AcquireSRWLockExclusive(&lock);
     meter.participantCount = 0;
-    Finish(meter.lastHit);
+    ++nativeEndMarker;nativeEndTime=GetTickCount64();Finish(nativeEndTime);
     ReleaseSRWLockExclusive(&lock);
 }
 
@@ -2627,3 +2794,4 @@ void MonadoDpsDamage(Ctx* context, bool direct) {
     }
     ReleaseSRWLockExclusive(&lock);
 }
+#include "xeno_dot_runtime.h"

@@ -35,6 +35,11 @@ jobs:
       - name: Lint Python, workflows and Windows PowerShell
         shell: powershell
         run: ./tools/lint.ps1 -Actionlint $env:ACTIONLINT_EXE
+      - name: Check damage, input, layout and window behavior without game assets
+        shell: pwsh
+        run: |
+          python -B tools/check_core.py --zig (Get-Command zig).Source
+          if ($LASTEXITCODE) { throw 'Core behavior checks failed' }
       - name: Build and check both release DLLs
         shell: pwsh
         run: |
@@ -50,6 +55,7 @@ jobs:
           python tools/check_installer_files.py
           if ($LASTEXITCODE) { throw 'Installer file checks failed' }
           ./tools/check_installer_ui.ps1
+          ./tools/check_monado_labels.ps1
           ./tools/check_monado_uninstall.ps1 -Python (Get-Command python).Source
       - name: Package and verify the release ZIP
         id: package

@@ -59,6 +59,21 @@ void OnQteView(Ctx* c) { MonadoDpsQteView(c); }
 void OnController(Ctx* c) { MonadoDpsController(c); }
 void OnDirectDamage(Ctx* c) { MonadoDpsDamage(c, true); }
 void OnLinkedDamage(Ctx* c) { MonadoDpsDamage(c, false); }
+void OnDotProducer(Ctx* c) { MonadoDotEvent(c,xeno_dot::PilotAction::producer,1); }
+void OnDotOtherProducer(Ctx* c) { MonadoDotEvent(c,xeno_dot::PilotAction::producer,2); }
+void OnDotProducerEnd(Ctx* c) { MonadoDotEvent(c,xeno_dot::PilotAction::producerEnd,1); }
+void OnDotOtherProducerEnd(Ctx* c) { MonadoDotEvent(c,xeno_dot::PilotAction::producerEnd,2); }
+void OnDotEnqueue(Ctx* c) { MonadoDotEvent(c,xeno_dot::PilotAction::enqueue); }
+void OnDotDelivery(Ctx* c) { MonadoDotEvent(c,xeno_dot::PilotAction::delivery); }
+void OnDotDeliveryEnd(Ctx* c) { MonadoDotEvent(c,xeno_dot::PilotAction::deliveryEnd); }
+void OnDotReceiver(Ctx* c) { MonadoDotEvent(c,xeno_dot::PilotAction::receiver); }
+void OnDotRetire(Ctx* c) { MonadoDotEvent(c,xeno_dot::PilotAction::retire); }
+void OnDotConstruct(Ctx* c) { MonadoDotLifecycle(c,xeno_dot::Life::construct); }
+void OnDotDestroy(Ctx* c) { MonadoDotLifecycle(c,xeno_dot::Life::destroy); }
+void OnDotResetBegin(Ctx* c) { MonadoDotLifecycle(c,xeno_dot::Life::resetBegin); }
+void OnDotResetEnd(Ctx* c) { MonadoDotLifecycle(c,xeno_dot::Life::resetEnd); }
+void OnDotApplyBegin(Ctx* c) { MonadoDotApply(c,true); }
+void OnDotApplyEnd(Ctx* c) { MonadoDotApply(c,false); }
 
 enum class Target { Both, Monado, Recomp };
 struct Site { nxrt::HookKind kind; uint64_t address; void (*callback)(Ctx*); Target target; };

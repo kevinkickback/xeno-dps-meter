@@ -23,9 +23,10 @@ The ZIP contains prebuilt DLLs for both targets. Keep `installer/` with the CMD 
 | Toggle Quick Arts | **F2** | Hold **Select / View / −**, then click **R3** |
 | Show or hide meter | **Shift + F2** | Tap **L3 + R3** while locked |
 | Unlock and move meter | **Ctrl + F2**, then arrow keys | Hold **L3 + R3**, then D-pad |
+| Resize unlocked meter | **+ / −** | **L / R** shoulders |
 | Lock and keep position | **Ctrl + F2** | **B / Cancel** |
 
-The meter remembers its position, hides in menus and detected cutscenes, and keeps tracking when temporarily hidden.
+The meter scales with the game viewport and remembers its proportional position and size. Use the controls above while unlocked; mouse input always passes through to the game. It hides in menus and detected cutscenes, and keeps tracking when temporarily hidden.
 
 ### Quick Arts
 

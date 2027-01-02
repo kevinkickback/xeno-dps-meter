@@ -18,7 +18,7 @@ $projectRoot = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName
 $versionFile = Join-Path $projectRoot 'VERSION'
 if (!(Test-Path -LiteralPath $versionFile)) { $versionFile = Join-Path $projectRoot 'installer/VERSION' }
 $release = [IO.File]::ReadAllText($versionFile).Trim()
-$payloadRevision = 10
+$payloadRevision = 11
 $launcherSettings = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Monado Next/launcher.json'
 if (Test-Path -LiteralPath $launcherSettings -PathType Leaf) {
     $launcherSettings = Get-Content -LiteralPath $launcherSettings -Raw | ConvertFrom-Json
@@ -67,6 +67,9 @@ $runtime = Join-Path $install 'xc2_rt.dll'
 $marker = Join-Path $install 'monado-data/sites-exe.sha256'
 $state = Join-Path $install 'xeno'
 $manifest = Join-Path $state 'installation.json'
+if (Test-Path -LiteralPath (Join-Path $install 'cheats/native-tools.json') -PathType Leaf) {
+    throw 'An external native-tools manager owns this game executable. Use that manager to update or remove Combat Tools so other modules are preserved.'
+}
 $original = Join-Path $state 'xcde.original.exe'
 $originalMarker = Join-Path $state 'sites-exe.original.sha256'
 $cheat = Join-Path $PSScriptRoot 'BB7B2F62784F5FAA.txt'
@@ -123,9 +126,23 @@ function Test-CurrentCheat([string]$path) {
 }
 
 function Test-PreviousCheat([string]$path) {
-    $previousCheat = (Read-Cheat $cheat).Replace("`n[Quick Arts]`n40000000 00000000 00000000`n", '')
+    $currentCheat = Read-Cheat $cheat
+    $oldLabels = $currentCheat.Replace('[DPS Meter]', '[Show DPS Meter]').Replace('[Combo Arts Cooldowns]', '[Show Combo Arts Cooldowns]')
+    $previousCheat = $oldLabels.Replace("`n[Quick Arts]`n40000000 00000000 00000000`n", '')
     $previousLabel = $previousCheat.Replace('[Show Combo Arts Cooldowns]', '[Show AI Art Cooldown]')
-    (Read-Cheat $path) -cin @($previousCheat, $previousLabel)
+    (Read-Cheat $path) -cin @($oldLabels, $previousCheat, $previousLabel)
+}
+
+function Convert-CombatSelections([string]$text, [bool]$migrate) {
+    $updated = $text -creplace '(?m)^Xeno Combat Tools\tShow AI Art Cooldown(?=\r?$)', "$packageName`tCombo Arts Cooldowns"
+    $updated = $updated -creplace '(?m)^Xeno Combat Tools\tShow DPS Meter(?=\r?$)', "$packageName`tDPS Meter"
+    $updated = $updated -creplace '(?m)^Xeno Combat Tools\tShow Combo Arts Cooldowns(?=\r?$)', "$packageName`tCombo Arts Cooldowns"
+    if ($migrate) {
+        $updated = $updated -creplace '(?m)^Party DPS\tShow Party DPS(?=\r?$)', "$packageName`tDPS Meter"
+        $updated = $updated -creplace '(?m)^Party DPS\tShow AI Art Cooldowns(?=\r?$)', "$packageName`tCombo Arts Cooldowns"
+        $updated = $updated -creplace '(?m)^Party DPS\tKeep visible in menus and cutscenes(?:\r?\n|\r?$)', ''
+    }
+    return $updated
 }
 
 function Assert-GameClosed {
@@ -459,12 +476,7 @@ try {
                 if ([IO.Path]::GetFileName($path) -eq '.disabled.txt') {
                     $updated = if ($migrate) { $text -creplace '(?m)^Party DPS(?=\r?$)', $packageName } else { $text }
                 } else {
-                    $updated = $text -creplace '(?m)^Xeno Combat Tools\tShow AI Art Cooldown(?=\r?$)', "$packageName`tShow Combo Arts Cooldowns"
-                    if ($migrate) {
-                        $updated = $updated -creplace '(?m)^Party DPS\tShow Party DPS(?=\r?$)', "$packageName`tShow DPS Meter"
-                        $updated = $updated -creplace '(?m)^Party DPS\tShow AI Art Cooldowns(?=\r?$)', "$packageName`tShow Combo Arts Cooldowns"
-                        $updated = $updated -creplace '(?m)^Party DPS\tKeep visible in menus and cutscenes(?:\r?\n|\r?$)', ''
-                    }
+                    $updated = Convert-CombatSelections $text $migrate
                 }
                 if ($updated -cne $text) {
                     Write-AtomicText $path $updated

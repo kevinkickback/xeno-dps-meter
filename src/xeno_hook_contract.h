@@ -1,4 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-constexpr char XenoMonadoContract[] = "c885ee23ccb9cd6aafb34f9f9136e203508e8db9a01c7823233bf74135631ebf";
-constexpr char XenoRecompContract[] = "f633231175386574dd5c10d195bf33bf619d35e080acfed2d5f2d190f7a0ce0e";
+constexpr char XenoMonadoContract[] = "d3b6320c116bc700ee7a77b56f429f88bbed18da6aa07227e3d4cb2d4f12bc8b";
+constexpr char XenoRecompContract[] = "94a7ccedc11610bf710f55f419edff4db32af1fa1a4bfd42a29bf88c6fed14bf";

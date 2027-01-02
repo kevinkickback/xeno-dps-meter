@@ -25,6 +25,7 @@ PORT_FILES = ("xeno_dps_port.py", "xeno_dps_signatures.py", "xeno_dps_meter.cpp"
               "xeno_hook_build.py", "xeno_hook_sites.def", "xeno_hook_words.json", "xeno_hooks.h",
               "third_party/nxrt/hooks.h", "third_party/nxrt/hooks.cpp", "third_party/nxrt/abi.h",
               "third_party/nxrt/log.h", "third_party/nxrt/NOTICE.md", "third_party/monado/key_prompts.h",
+              "third_party/monado/NOTICE.md", "third_party/monado/prompts.py",
               "xeno_dll_build.py", "xeno_dll.py", "xeno_loader.cpp", "xeno_payload.cpp", "xeno_mod_api.h", "xeno_hook_contract.h")
 LOADER_FILES = ("xeno_dps_signatures.py", "xeno_hook_build.py", "xeno_hook_sites.def", "xeno_hook_words.json",
                 "xeno_dll.py", "xeno_loader.cpp", "xeno_mod_api.h", "xeno_hook_contract.h")
@@ -581,6 +582,8 @@ if __name__ == "__main__":
     try:
         with xeno_files.heartbeat():
             install = args.install.resolve(strict=True)
+            if (install / 'cheats/native-tools.json').is_file() and not args.prepare_prompt_art_only:
+                raise ValueError('An external native-tools manager owns this game executable. Use that manager to update or remove Combat Tools so other modules are preserved.')
             if args.prepare_prompt_art_only:
                 validate_install(install)
                 prepare_prompt_art(install, install / "app/engine")

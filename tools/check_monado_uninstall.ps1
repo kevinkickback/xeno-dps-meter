@@ -45,6 +45,29 @@ try {
     $ast = [Management.Automation.Language.Parser]::ParseFile(
         (Join-Path $projectRoot 'installer/monado-next/Install Monado Combat Tools.ps1'), [ref]$tokens, [ref]$errors)
     if ($errors) { throw $errors }
+    # Exercise the production contract decision for older loaders without
+    # invoking compilation or touching an actual installation.
+    $loaderDecision = $ast.Find({ param($node)
+        $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$needsLoader'
+    }, $true)
+    $dllOnlyGuard = $ast.Find({ param($node)
+        $node -is [Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text -ceq '$UpdateModOnly -and $needsLoader'
+    }, $true)
+    if (!$loaderDecision -or !$dllOnlyGuard) { throw 'Loader upgrade decision/guard was not found' }
+    $savedPrevious = $previous
+    $loaderFingerprint = 'current-47-site-contract'
+    foreach ($oldContract in 'prior-34-site-contract', 'prior-41-site-contract', $null) {
+        $previous = [pscustomobject]@{ LoaderFingerprint = $oldContract }
+        . ([scriptblock]::Create($loaderDecision.Extent.Text))
+        if (!$needsLoader) { throw 'An older contract did not require a loader rebuild' }
+        $UpdateModOnly = $true
+        try { . ([scriptblock]::Create($dllOnlyGuard.Extent.Text)); throw 'Older loader accepted DLL-only update' }
+        catch { if ($_.Exception.Message -notmatch 'loader upgrade') { throw } }
+    }
+    $previous = [pscustomobject]@{ LoaderFingerprint = $loaderFingerprint }
+    . ([scriptblock]::Create($loaderDecision.Extent.Text))
+    if ($needsLoader) { throw 'Compatible contract unnecessarily requested a rebuild' }
+    $previous = $savedPrevious; $UpdateModOnly = $false
     foreach ($name in 'Read-Cheat', 'Test-CurrentCheat', 'Test-PreviousCheat', 'Remove-OwnedCombatPackage', 'Assert-CombatToolsAbsent') {
         $definition = $ast.Find({ param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -63,11 +86,19 @@ try {
         throw 'Failed restoration removed recovery files'
     }
     function Install-Executable([string]$source) { Copy-Item -LiteralPath $source -Destination $game -Force }
+    $preserved = @{}
+    foreach ($name in 'xeno/diagnostics/hp-previous.jsonl', 'xeno/history/battle-previous.json', 'xeno/exports/previous.csv') {
+        $path = Join-Path $install $name
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) > $null
+        [IO.File]::WriteAllText($path, "preserve $name")
+        $preserved[$path] = Hash $path
+    }
     & $uninstallCode
     if ((Hash $game) -ne $stockHash -or (Hash $runtime) -ne $runtimeHash) { throw 'Stock restoration failed' }
-    foreach ($path in $dllLive, $pinLive, (Join-Path $install 'xeno'), (Join-Path $install 'xeno.ini')) {
+    foreach ($path in $dllLive, $pinLive, (Join-Path $install 'xeno/installation.json'), (Join-Path $install 'xeno.ini'), $original) {
         if (Test-Path -LiteralPath $path) { throw "Owned files remain: $path" }
     }
+    foreach ($path in $preserved.Keys) { if ((Hash $path) -ne $preserved[$path]) { throw 'Uninstall changed diagnostic/history/export data' } }
     if ((Test-Path -LiteralPath $activePackage) -or (Test-Path -LiteralPath $archivedPackage)) {
         throw 'Active/archived combat package remained'
     }
@@ -96,7 +127,7 @@ try {
             if ([IO.File]::ReadAllText($game) -notmatch 'XenoCombatQueryV1') { throw 'Orphaned loader was changed' }
         }
     }
-    'PASS: Monado stock restoration precedes cleanup; failures retain backup/DLL; success removes settings and installer state'
+    'PASS: older/missing loader contracts require rebuilds and reject DLL-only updates; Monado stock restoration precedes cleanup and preserves diagnostic/history/export data'
 } finally {
     if (![IO.Path]::GetFullPath($install).StartsWith([IO.Path]::GetFullPath($fixtureParent) + '\')) {
         throw 'Unexpected fixture cleanup path'

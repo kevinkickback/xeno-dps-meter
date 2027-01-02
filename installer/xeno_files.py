@@ -48,7 +48,7 @@ def monado_defaults(root, profile):
     bom = b'\xef\xbb\xbf' if data.startswith(b'\xef\xbb\xbf') else b''
     body = data[len(bom):]
     eol = b'\r\n' if b'\r\n' in body else b'\n'
-    choices = (b'Show DPS Meter', b'Show Combo Arts Cooldowns', b'Quick Arts')
+    choices = (b'DPS Meter', b'Combo Arts Cooldowns', b'Quick Arts')
     rows = [b'Xeno Combat Tools\t' + title for title in choices]
     kept = [line for line in body.splitlines(keepends=True) if line.rstrip(b'\r\n') not in rows]
     body = b''.join(kept)

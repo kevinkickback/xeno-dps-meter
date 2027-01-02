@@ -52,18 +52,20 @@ def main():
     with (engine / 'xeno_keyboard_reference.rgba').open('wb') as reference:
         for label in ('SPACE','E','@mouse1','@wheelup','@up','CTRL','7','@mouse2','@mouse3','Z','C','G'):
             reference.write(bytes(c for p in painter.icon('keyboard',label,96,96) for c in p))
-    for name in ('dps-check', 'xc1de-payload-check', 'arts-glyph-check', 'monado-glyph-check', 'keyboard-glyph-check', 'keyboard-recomp-check', 'hooks-check', 'hooks-recomp-check'):
+    for name in ('game-window-check', 'overlay-layout-check', 'dps-check', 'dot-check', 'dot-recomp-check', 'dps-preview', 'overlay-preview', 'xc1de-payload-check', 'arts-glyph-check', 'monado-glyph-check', 'keyboard-glyph-check', 'keyboard-recomp-check', 'hooks-check', 'hooks-recomp-check'):
         executable = destination / (name + '.exe')
-        source = {'hooks-recomp-check':'hooks-check','keyboard-recomp-check':'keyboard-glyph-check'}.get(name,name)
+        source = {'hooks-recomp-check':'hooks-check','keyboard-recomp-check':'keyboard-glyph-check','dot-recomp-check':'dot-check'}.get(name,name)
         subprocess.run([str(zig), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++20',
                         '-O1', '-UNDEBUG', '-fno-exceptions', '-fno-rtti', '-I' + str(include),
                         '-I' + str(root / 'src/third_party'), *(['-include', str(prompts)] if name == 'monado-glyph-check' else []),
-                        *(['-DXENO_DPS_XC1DE'] if name in ('hooks-recomp-check','keyboard-recomp-check') else []),
+                        *(['-DXENO_DPS_XC1DE'] if name in ('hooks-recomp-check','keyboard-recomp-check','dot-recomp-check') else []),
                         str(root / 'tests' / (source + '.cpp')), '-luser32', '-lgdi32', '-o', str(executable)],
                        cwd=root, env=env, check=True)
         subprocess.run([str(executable)], cwd=fixture, check=True)
     subprocess.run([str(install / 'app/tools/python/python.exe'), '-B', str(root / 'tools/check_hook_build.py'), '--install', str(install)],
                    cwd=root, env=env, check=True)
+    subprocess.run([str(install / 'app/tools/python/python.exe'), '-B', str(root / 'tests/dot-trace-check.py'),
+                    str(fixture / 'dot-fixture-1.jsonl'), str(fixture / 'dot-fixture-2.jsonl')], cwd=root, env=env, check=True)
     print('PASS: control, native glyph and payload hook checks ran with assertions explicitly enabled', flush=True)
 
 
