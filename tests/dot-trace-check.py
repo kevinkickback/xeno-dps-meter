@@ -7,9 +7,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from summarize_dot_trace import summarize
 
 
+def encode(rows):
+    return b''.join(json.dumps(r).encode() + b'\n' for r in rows)
+
+
 def reject(rows, label):
     try:
-        summarize(b''.join(json.dumps(r).encode() + b'\n' for r in rows))
+        summarize(encode(rows))
     except ValueError:
         return
     raise AssertionError(f'Invalid trace accepted: {label}')
@@ -49,6 +53,22 @@ for path in sys.argv[1:]:
     modified = [dict(r) for r in rows]
     del next(r for r in modified if r.get('type') == 'status')['pending_tasks']
     reject(modified, 'missing status counter')
+    counted = dict(next(r for r in rows if r.get('result') == 'counted'))
+    counted.update(reported_damage=1, hp_before=1, hp_after=0, hp_loss=1)
+    assert summarize(encode([rows[0], counted]))['applications'] == {'counted': 1}
+    for value in (True, 1.0):
+        reject([rows[0], {**counted, 'hp_loss': value}], ('one HP loss type', value))
+    observation = dict(next(r for r in rows if r.get('result') == 'observation'))
+    assert observation['hp_before'] is observation['hp_after'] is observation['hp_loss'] is None
+    assert not summarize(encode([rows[0], observation]))['applications']
+    zero = {**observation, 'hp_before': 0, 'hp_after': 0, 'hp_loss': 0}
+    assert not summarize(encode([rows[0], zero]))['applications']
+    for value in (False, 0.0, -1, 1 << 32):
+        reject([rows[0], {**zero, 'hp_loss': value}], ('zero HP loss type/range', value))
+    for field in ('hp_before', 'hp_after', 'hp_loss'):
+        missing = dict(observation)
+        del missing[field]
+        reject([rows[0], missing], ('missing HP field', field))
     for change in ({'candidate_character': 0}, {'candidate_character': 65536}, {'source_resolution': 3},
                    {'effect_id': 107}, {'exact': False}, {'producer_route': 1}, {'hp_loss': 21}, {'task': 0}):
         modified = [dict(r) for r in rows]

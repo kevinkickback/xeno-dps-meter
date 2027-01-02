@@ -67,11 +67,14 @@ def summarize(raw):
         amount, before, after = r.get('reported_damage'), r.get('hp_before'), r.get('hp_after')
         if type(amount) is not int or not -(1 << 31) <= amount < (1 << 31):
             raise ValueError('Invalid signed emitted amount')
-        for hp in (before, after):
+        for k in ('hp_before', 'hp_after', 'hp_loss'):
+            if k not in r:
+                raise ValueError(f'Missing HP field: {k}')
+            hp = r[k]
             if hp is not None and (type(hp) is not int or not 0 <= hp <= 0xffffffff):
-                raise ValueError('Invalid HP')
+                raise ValueError(f'Invalid HP field: {k}')
         loss = before - after if before is not None and after is not None and before >= after else None
-        if r.get('hp_loss') != loss:
+        if r['hp_loss'] != loss:
             raise ValueError('HP loss disagrees with samples')
         if r['result'] == 'counted':
             allowed = 0 < r['candidate_character'] <= 0xffff and (

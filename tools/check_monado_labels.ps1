@@ -32,4 +32,29 @@ if ((Convert-CombatSelections $text $false) -cne "Xeno Combat Tools`tCombo Arts 
     throw 'Cooldown label migration failed'
 }
 if ((Convert-CombatSelections "Other Mod`tKeep`n" $false) -cne "Other Mod`tKeep`n") { throw 'Off feature was enabled by migration' }
+foreach ($eol in @("`n", "`r`n")) {
+    $legacy = @(
+        "Party DPS`tShow Party DPS",
+        "Party DPS`tShow AI Art Cooldowns",
+        "Party DPS`tKeep visible in menus and cutscenes",
+        "Other Mod`tShow Party DPS",
+        "Other Mod`tKeep visible in menus and cutscenes",
+        "Party DPS`tUnknown selection",
+        "Xeno Combat Tools`tQuick Arts"
+    ) -join $eol
+    $expectedLegacy = @(
+        "Xeno Combat Tools`tDPS Meter",
+        "Xeno Combat Tools`tCombo Arts Cooldowns",
+        "Other Mod`tShow Party DPS",
+        "Other Mod`tKeep visible in menus and cutscenes",
+        "Party DPS`tUnknown selection",
+        "Xeno Combat Tools`tQuick Arts"
+    ) -join $eol
+    if ((Convert-CombatSelections $legacy $true) -cne $expectedLegacy) { throw 'Legacy feature/visibility migration or unrelated-row preservation failed' }
+    if ((Convert-CombatSelections $expectedLegacy $true) -cne $expectedLegacy) { throw 'Legacy migration is not idempotent' }
+    if ((Convert-CombatSelections $legacy $false) -cne $legacy) { throw 'Legacy rows changed without legacy migration' }
+    $disabled = "Party DPS`tKeep visible in menus and cutscenes" + $eol + "Other Mod`tKeep"
+    if ((Convert-CombatSelections $disabled $true) -cne "Other Mod`tKeep") { throw 'Legacy migration enabled an absent feature' }
+    if ((Convert-CombatSelections "Party DPS`tKeep visible in menus and cutscenes" $true) -cne '') { throw 'Final obsolete legacy row was retained' }
+}
 Write-Output 'PASS: Monado label migration, previous package recognition, enabled/off state, unrelated selections and idempotence'
