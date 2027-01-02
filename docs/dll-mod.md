@@ -38,6 +38,12 @@ The build helper merges 53 declared sites per target (34 original sites plus 19 
 
 The versioned C API validates the target, context layout and hook contract; no C++ containers or allocation ownership cross the boundary. Stock handled entry/mid hooks stop the chain. Recomp observes finalized damage at `main+0x4FE47C` / `0x4FC8C4`; Monado uses `0x4FE470` / `0x4FC8A4`, after built-in cheat handlers.
 
+ABI v1 retains the numeric `siteCount` preflight value of 34 on both host and
+payload. It is not a dispatch-array length. The `siteContract` digest identifies
+and validates the complete current 53-site manifest; incompatible older
+manifests are rejected by that digest. Changing the numeric value alone would
+break existing otherwise-matching v1 hosts, so it remains part of the v1 handshake.
+
 The DLL exports only `XenoCombatQueryV1`. The loader uses an explicit path beside the executable, restricted dependency search, an installer-written SHA-256 pin, and mapped API/function checks. It keeps the DLL loaded until exit. The pin catches corruption or an unrecorded replacement; it is not a signature or sandbox. Missing or incompatible payloads retain stock behavior. No injection, service, autostart entry or antivirus exclusion is installed. Unsigned builds can still receive antivirus or SmartScreen warnings.
 
 The `legacy_native_link.txt` and `legacy_owned.json` installer data exist only to recognize and safely remove old installations. They do not provide an executable-linked build mode.
