@@ -31,7 +31,7 @@ int main() {
         assert(nxrt::hook_count_at(site.address, site.kind) == (enabled ? 1 : 0));
         count += enabled;
     }
-    assert(count == 34 && nxrt::hook_count() == count);
+    assert(count == 53 && nxrt::hook_count() == count);
     Ctx prompt{}; prompt.x[0] = 0x7100100000;
     xeno_registry_entry(&prompt, 0x71002e8620);
     assert(nativeQteOwner == prompt.x[0]);

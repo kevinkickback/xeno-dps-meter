@@ -29,7 +29,7 @@ def main():
     install = args.install.resolve(strict=True)
     monado = hooks.declarations('Monado')
     recomp = hooks.declarations('Recomp')
-    assert len(monado) == len(recomp) == 34
+    assert len(monado) == len(recomp) == 53
     expected = json.loads((ROOT / 'src/xeno_hook_words.json').read_text())
     assert {hex(a) for _, a, _ in monado + recomp} == expected.keys()
     expect_failure(lambda: hooks.declarations('Unknown'))

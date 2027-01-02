@@ -28,6 +28,11 @@ def main():
             assert not any(name.startswith(('src/', 'docs/', 'obj/', 'stage/')) for name in names)
             assert not any(name.endswith(('xeno_payload.cpp', 'xeno_dps.cpp', 'bcdec.h')) for name in names)
             assert len([name for name in names if name.endswith('.dll')]) == 2
+            assert not any(any(part in name.lower() for part in ('picker', 'cheat-manager', 'personal-tools', 'local/')) for name in names)
+            for name in names:
+                if name.endswith(('.dll', 'xeno_loader.cpp')):
+                    data = z.read(name)
+                    assert b'ItemPickerQueryV1' not in data and b'item-picker.dll' not in data, name
             assert not any(name.endswith(('.exe', '.o', '.lib')) for name in names)
             assert {'installer/licenses/LICENSE','installer/licenses/bcdec.txt'} <= set(names)
             z.extractall(package)

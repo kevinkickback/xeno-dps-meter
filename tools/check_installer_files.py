@@ -111,7 +111,7 @@ def main():
         owned.monado_defaults(root, 'New')
         rows = selected.read_bytes()
         assert rows.startswith(b'\xef\xbb\xbfOther Mod\tKeep\r\n')
-        for title in (b'Show DPS Meter', b'Show Combo Arts Cooldowns', b'Quick Arts'):
+        for title in (b'DPS Meter', b'Combo Arts Cooldowns', b'Quick Arts'):
             assert rows.count(b'Xeno Combat Tools\t' + title + b'\r\n') == 1
         assert disabled.read_bytes() == b'Other Mod\r\n'
         owned.monado_defaults(root, 'New')

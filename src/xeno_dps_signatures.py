@@ -2,6 +2,7 @@
 """Verified guest code shared by the Xenoblade DE 2.0.0 ports."""
 
 from struct import unpack_from
+import hashlib
 
 BUILD_ID = "bb7b2f62784f5faa1282aa5f5c61ef168763dcd7000000000000000000000000"
 GUEST_SIGNATURES = {
@@ -147,6 +148,23 @@ GUEST_SIGNATURES = {
 }
 
 
+DOT_REGION_HASHES = (
+    (0xa9fb0, 0x3f4, '91392551fdd2604cf086328d00f1245240fd40e42962b446439565e220f8cb52'),
+    (0x4d2100, 0x430, '0d315bc30f348c4a0ec83b7b81339359bd73c129d358f8ee476d4655bab07f4c'),
+    (0x4d2820, 0x3b8, '42d435fbdd011ff2514dd7ac47bba626417f6c4e478fecedf0a3783a3e68ae56'),
+    (0x4d2ef0, 0x1c0, '6ad35b0107a58aa9dee0f520bb06b474cb7822fb98042632bc26522fbb47fb2d'),
+    (0x41b090, 0x320, 'fcbbd23e2725f48a99cdf1eb0e75fb5844a747174a64f81a4fcbea062b447896'),
+    (0xbdfc08, 8, '9295c46cecda06b3cd3d9c1928e51864f1b4174c10babdf262ca18b671605ec3'),
+    (0xba7fd0, 0x28, 'e776a7adbbddeed5e69627e66f43cad2c1ca7642126165febca39516420a2017'),
+    (0x43f8c0, 0x78, 'f04a8322202c353075aa38cc044850671cd8eb3774410836b50ab6fbc3557b22'),
+    (0x43b180, 0x358, '90cf38a1bb1e2d034fe81439b6c1326cf0f3f586f20a4a55755edf55c685c7b0'),
+    (0x4d5a60, 0x340, '23b49fd2edc65b4fb367ee34134d299951ef1e9061d7c242cfd0306272ed708a'),
+    (0x4d6a80, 0x560, '4deea3b08728b8e0847459701d10e563e5d2cfd669221e1e40e49cbc3b63988d'),
+    (0x51ec70, 0xd0, '3e7b201f0c596a49af5097fab28215efc9c21f1fde2632de2b24138a950d1d63'),
+    (0xbb0a40, 0xd0, 'a2c4eb688f5bc27a1ec362028321c4c147aeafe8b1388c641c8a8ce1cc7c4d0d'),
+)
+
+
 def verify_main(path, overrides=None):
     from nxrecomp.nso import nso_info
 
@@ -161,6 +179,10 @@ def verify_main(path, overrides=None):
         expected = bytes.fromhex(signature)
         if text["data"][address:address + len(expected)] != expected:
             raise ValueError(f"Xeno DPS hook conflict at main+0x{address:x} in {path}")
+    for address, size, expected in DOT_REGION_HASHES:
+        segment = next((s for s in info['segments'] if s['vaddr'] <= address and address + size <= s['vaddr'] + len(s['data'])), None)
+        if segment is None or hashlib.sha256(segment['data'][address - segment['vaddr']:address - segment['vaddr'] + size]).hexdigest() != expected:
+            raise ValueError(f'DoT native layout conflict at main+0x{address:x} in {path}')
     rodata, data = info["segments"][1:]
     order_offset = 0xa0b378 - rodata["vaddr"]
     if unpack_from("<9I", rodata["data"], order_offset) != (7, 5, 3, 1, 0, 2, 4, 6, 8):

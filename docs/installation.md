@@ -54,11 +54,27 @@ Keyboard shortcuts are **F2** for Quick Arts, **Shift+F2** for meter visibility,
 
 ## Meter preferences and troubleshooting
 
-The [README](README.md#-controls) lists keyboard and controller controls. Both targets remember the panel position. Their INI files also support `Theme=native` or `Theme=compact`, `Opacity` from 100 to 255, and `HideDuringEvents=0` to keep the panel visible in detected events. Set `X=-2` and `Y=-1` to reset its position to the lower-left corner.
+The live meter includes Bleed, Blaze, Chill and Poison from any checked party
+source on the supported native effect path, plus separate Electric gem damage.
+These additions affect DPS and TOTAL; CRIT and HIGHEST HIT remain ordinary-hit
+statistics. Spike, Reflection and unverified damage paths remain outside this
+coverage. Optional `[Diagnostics] DoTVerification=1` writes bounded
+`xeno/diagnostics/dot-*.jsonl` files for testing; it is not required for live DoT
+counting. See [coverage and test instructions](live-dot-validation.md).
+
+The [README](README.md#-controls) lists keyboard and controller controls. The meter scales with the displayed game viewport, keeping its previous size at 1080p. It follows the same aspect-preserving viewport as the Art prompts (`[display] keep_aspect` in `controls.ini`), including letterboxing. This uses the final window dimensions, not the game's internal render resolution.
+
+At smaller sizes the panel is rendered at higher resolution and reduced once to smooth text and thin strokes. Increasing zoom makes the text larger as well; smoothing cannot make extremely small lettering as readable as larger text.
+
+Unlock with **Ctrl+F2** or hold **L3+R3**. Move with arrows/D-pad. Resize with **+/−** (including numpad) or the controller's **L/R** shoulders. Size ranges from 60% to 160% in 5% steps and is reduced further if needed to fit the viewport. Lock with **Ctrl+F2** or controller **B/Cancel**. Mouse input always passes through to the game, including while unlocked; leaving the game or opening a menu exits editing. Mouse dragging and resizing are not supported because the game retains its camera/action bindings.
+
+Both targets remember proportional panel position and size. Existing X/Y positions are migrated once when a visible game viewport is available; the old keys remain for rollback. New values live under `[Overlay]`: `LayoutVersion=1`, `ScalePercent=100`, `CustomPosition=0` or `1`, and `PositionU`/`PositionV` from 0 to 10000. Custom coordinates describe the fraction of available panel travel, so 10000 stays attached to the right/bottom edge as its size changes. To reset placement, close the game and set `CustomPosition=0`; set `ScalePercent=100` to reset size. To re-import legacy X/Y instead, remove `LayoutVersion` before starting. Temporary viewport clamping does not overwrite saved anchors.
+
+Their INI files also support `Theme=native` or `Theme=compact`, `Opacity` from 100 to 255, and `HideDuringEvents=0` to keep the panel visible in detected events. These appearance settings and manual scale edits are read at startup.
 
 If the meter is missing, try **Shift + F2** and check Monado's active package and F1 toggles. Missing or incompatible DLLs leave stock behavior active. Repair missing build files or a mismatched runtime through the normal launcher before reinstalling. Updated game or launcher versions need a compatibility check.
 
-The meter counts finalized direct and linked damage events, including possible overkill. Multi-hit Arts can contribute multiple events; misses and zero damage are excluded. Native battle results close the fight when available. A 4.5-second gap without tracked damage is the fallback and can split an encounter. Hiding the panel does not stop tracking.
+The meter counts finalized direct and linked damage events, including possible overkill. Multi-hit Arts can contribute multiple events; misses and zero damage are excluded. Live elapsed time and DPS continue to advance between hits. Native battle results or the last tracked disengagement freeze the elapsed duration at that event. A 4.5-second gap without tracked damage is the fallback only when no native engagement is tracked; it ends at the last hit and can split an encounter. DPS uses actual elapsed seconds, including subsecond fights, and shows `--` at zero duration. This is elapsed DPS, including pauses and Chain Attacks. Hiding the panel does not stop tracking.
 
 Quick Arts badges follow the configured controller style and mappings during play. Monado uses its native vector prompt painter for Xbox and PlayStation badges, rendered at higher resolution inside the DLL; Switch uses original artwork. Premultiplied filtering keeps edges smooth, and D-pad badges and Switch face buttons retain a dark backing over pale Arts. This fills the original Switch artwork's transparent letter cutouts without changing its shape.
 

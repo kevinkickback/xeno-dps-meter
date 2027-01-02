@@ -158,6 +158,14 @@ def main():
             record_path = run / 'build/xeno-dps/payload.json'
             previous = json.loads(record_path.read_text())
             previous['files']['app/engine/xeno_payload.cpp'] = hashlib.sha256(obsolete.read_bytes()).hexdigest()
+            legacy_prompts = []
+            for name in ('NOTICE.md', 'prompts.py'):
+                relative = 'app/engine/third_party/monado/' + name
+                path = run / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((ROOT / 'src/third_party/monado' / name).read_bytes())
+                previous['files'][relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+                legacy_prompts.append(path)
             record_path.write_text(json.dumps(previous))
             unknown = run / 'app/engine/third_party/other-mod/keep.txt'
             unknown.parent.mkdir(parents=True); unknown.write_text('keep other mod')
@@ -179,7 +187,43 @@ def main():
             assert (backup / 'xc1de_setup.py').read_bytes() == backup_before
             assert (run / 'xeno-combat-tools.dll').read_bytes() == b'updated DLL'
             assert not obsolete.exists()
+            assert not any(path.exists() for path in legacy_prompts)
             assert unknown.read_text() == 'keep other mod'
+            # A changed hook contract (e.g. older hook sets -> the live DoT set) must relink,
+            # preserve preferences/traces and leave uninstall's stock recovery intact.
+            current_loader = json.loads(loader_record.read_text())
+            saved_ini = (run / 'xeno.ini').read_bytes() + b'\n[Diagnostics]\nHPVerification=1\n'
+            (run / 'xeno.ini').write_bytes(saved_ini)
+            trace = run / 'xeno/diagnostics/hp-previous.jsonl'; trace.parent.mkdir(parents=True)
+            trace.write_bytes(b'older diagnostic trace')
+            history = run / 'xeno/history/battle-previous.json'; history.parent.mkdir(parents=True)
+            history.write_bytes(b'older battle history')
+            for old_contract in ('prior-34-site-contract', 'prior-41-site-contract', None):
+                old_record = dict(current_loader)
+                if old_contract is None: old_record.pop('fingerprint', None)
+                else: old_record['fingerprint'] = [old_contract]
+                loader_record.write_text(json.dumps(old_record))
+                before_files = {p.relative_to(run).as_posix(): p.read_bytes() for p in run.rglob('*') if p.is_file()}
+                try: deploy.install_loadable(run, mod_only=True)
+                except ValueError as error: assert 'relink' in str(error) or 'loader' in str(error)
+                else: raise AssertionError('Changed contract was accepted as a DLL-only update')
+                assert all((run / name).read_bytes() == data for name, data in before_files.items())
+                def fail_contract_rebuild(install, script):
+                    exe.write_bytes(b'failed replacement executable')
+                    raise RuntimeError('forced changed-contract rebuild failure')
+                with patch.object(deploy, 'rebuild', side_effect=fail_contract_rebuild):
+                    try: deploy.install_loadable(run)
+                    except RuntimeError as error: assert 'changed-contract' in str(error)
+                    else: raise AssertionError('Changed-contract rebuild failure was ignored')
+                assert all((run / name).read_bytes() == data for name, data in before_files.items())
+                with patch.object(deploy, 'rebuild', wraps=rebuild_fresh) as relink:
+                    deploy.install_loadable(run)
+                    assert relink.call_count == 1
+                current_loader = json.loads(loader_record.read_text())
+                assert current_loader['fingerprint'][0] not in ('prior-34-site-contract', 'prior-41-site-contract')
+                assert (run / 'xeno.ini').read_bytes() == saved_ini
+                assert trace.read_bytes() == b'older diagnostic trace' and history.read_bytes() == b'older battle history'
+                assert (backup / 'xc1de_setup.py').read_bytes() == backup_before
             for file in backup.iterdir(): file.unlink()
             backup.rmdir()
             # Detection and recovery must not require a pre-existing backup.
@@ -200,7 +244,8 @@ def main():
             assert not (run / 'xeno-combat-tools.dll.sha256').exists()
             assert not (backup / 'xc1de_boot.exe').exists()  # Never call a modded EXE stock.
             assert other.read_bytes() == b'keep'
-            assert not (run / 'xeno').exists()
+            assert trace.read_bytes() == b'older diagnostic trace' and history.read_bytes() == b'older battle history'
+            assert not (run / 'xeno/backup').exists()
             assert not (run / 'xeno.ini').exists()
             assert not (run / 'build/xeno-dps').exists()
             # Reinstall when the setup backup is missing also recovers safely.
@@ -228,7 +273,12 @@ def main():
         put('mods/Other Mod/romfs/keep.bin', b'other mod')
         put('app/engine/unrelated-plugin.py', b'other integration file')
         put('nxrt.ini', b'other mod selections must survive')
-        put('app/engine/xeno_hook_words.json', (ROOT / 'src/xeno_hook_words.json').read_bytes())
+        # Keep this historical fixture independent of the current hook list.
+        # A new manifest must not become trusted as a legacy installation.
+        legacy_words = (ROOT / 'tests/fixtures/legacy-hook-words.json').read_text(encoding='utf-8').encode('utf-8')
+        known = json.loads((ROOT / 'installer/xc1de/legacy_owned.json').read_text())
+        assert hashlib.sha256(legacy_words).hexdigest() in known['xeno_hook_words.json']
+        put('app/engine/xeno_hook_words.json', legacy_words)
         put('app/third_party/nxrecomp/recomp/include/nxrecomp/ctx.h', (args.install / 'app/third_party/nxrecomp/recomp/include/nxrecomp/ctx.h').read_bytes())
         originals = {p.relative_to(run).as_posix(): p.read_bytes() for p in run.rglob('*') if p.is_file()}
         assert deploy.legacy_install(run)

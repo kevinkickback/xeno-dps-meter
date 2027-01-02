@@ -20,7 +20,8 @@ PIN_NAME = DLL_NAME + '.sha256'
 def build_dll(target, zig, include, output, build_directory=None):
     loader_fingerprint(target, include) # Check ABI/contract inputs before compiling.
     body = ROOT / ('xeno_dps_meter.cpp' if (ROOT / 'xeno_dps_meter.cpp').is_file() else 'xeno_dps.cpp')
-    files = [body, ROOT / 'xeno_payload.cpp', ROOT / 'xeno_hooks.h', ROOT / 'xeno_mod_api.h',
+    files = [body, ROOT / 'xeno_overlay_layout.h', ROOT / 'xeno_game_window.h', ROOT / 'xeno_payload.cpp', ROOT / 'xeno_hooks.h', ROOT / 'xeno_mod_api.h',
+        ROOT / 'xeno_dot_model.h', ROOT / 'xeno_dot_capture.h', ROOT / 'xeno_dot_trace.h', ROOT / 'xeno_dot_runtime.h',
         ROOT / 'xeno_hook_contract.h', ROOT / 'xeno_hook_sites.def', ROOT / 'third_party/bcdec/bcdec.h',
         ROOT / 'third_party/monado/key_prompts.h',
         *sorted((ROOT / 'third_party/nxrt').glob('*.h')), ROOT / 'third_party/nxrt/hooks.cpp', include / 'nxrecomp/ctx.h']
