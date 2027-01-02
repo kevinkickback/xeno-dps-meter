@@ -62,6 +62,7 @@ Choose the same game executable. Saves and other mods are preserved.
 | Show/hide meter | Shift + F2 | Tap L3 + R3 |
 | Unlock meter movement | Ctrl + F2 | Hold L3 + R3 |
 | Move unlocked meter | Arrow keys | D-pad |
+| Resize unlocked meter | + / − | L / R shoulders |
 | Lock meter position | Ctrl + F2 | B / Cancel |
 
 Hold **LT + RT / ZL + ZR / L2 + R2** to access Talent Arts and other center
